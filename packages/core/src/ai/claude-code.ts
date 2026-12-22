@@ -187,13 +187,16 @@ interface LimitInfo {
   utilization?: number;
   isUsingOverage?: boolean;
   overageInUse?: boolean;
+  unifiedWindows?: Record<string, { utilization?: number } | null>;
 }
 
 /** Why the plan may not be used further, or null. Paid extra usage is never used on purpose. */
 export function planLimit(info: LimitInfo): string | null {
   if (info.isUsingOverage || info.overageInUse) return "Stopped: your plan's included use is gone, and more would be charged as extra usage.";
   if (info.status === "rejected") return "Stopped: your Claude plan has reached its usage limit. Try again after it resets.";
-  if ((info.utilization ?? 0) >= STOP_AT_USE) return "Stopped: your Claude plan is almost at its usage limit. Try again after it resets.";
+  // The five-hour and weekly limits are reported side by side.
+  const used = [info.utilization, ...Object.values(info.unifiedWindows ?? {}).map((window) => window?.utilization)];
+  if (used.some((share) => (share ?? 0) >= STOP_AT_USE)) return "Stopped: your Claude plan is almost at its usage limit. Try again after it resets.";
   return null;
 }
 
@@ -227,7 +230,7 @@ function run(
     const closed = new Promise<void>((done) => lines.on("close", done));
     child.on("error", (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
-      reject(new BrainError(error.code === "ENOENT" ? "Claude Code is not installed, or the claude command is not on your PATH" : error.message, { fatal: true }));
+      reject(new BrainError(error.code === "ENOENT" ? "Claude Code is not installed, or the claude command is not on your PATH. If it is somewhere else, set CLAUDE_COMMAND to its full path" : error.message, { fatal: true }));
     });
     child.on("close", async () => {
       clearTimeout(timer);

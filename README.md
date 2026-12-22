@@ -15,7 +15,7 @@ npx playwright install chromium
 
 Then choose how to reach Claude, with `claudeAccess` in `flawly.config.json`:
 
-- **`"plan"`** uses your own Claude plan through [Claude Code](https://code.claude.com/docs). Sign in once with `claude` and `/login`. There is no charge per request, but it counts toward your plan's usage limits. The run stops when it sees paid extra usage. This is for your own local use only. Anthropic does not allow products to offer claude.ai logins to their customers. The config in this repository uses it.
+- **`"plan"`** uses your own Claude plan through [Claude Code](https://code.claude.com/docs). Sign in once with `claude` and `/login`. If the `claude` command is not on your PATH, set `CLAUDE_COMMAND` in `.env` to its full path. There is no charge per request, but it counts toward your plan's usage limits. The run stops when it sees paid extra usage. This is for your own local use only. Anthropic does not allow products to offer claude.ai logins to their customers. The config in this repository uses it.
 - **`"api"`** is the default and is billed per request. Run `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`. An API key can also go in a `.env` file. Copy `.env.example` to start.
 
 ## Try it on the demo shop

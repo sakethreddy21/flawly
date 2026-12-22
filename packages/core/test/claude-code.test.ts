@@ -57,6 +57,9 @@ test("stops before paid extra usage", async () => {
   await expect(visitor.next({ report: "Open", page: "Shop" })).rejects.toMatchObject({ fatal: true, message: expect.stringContaining("extra usage") });
   expect(planLimit({ status: "allowed_warning", utilization: 0.8 })).toBeNull();
   expect(planLimit({ status: "allowed_warning", utilization: 0.98 })).toContain("almost");
+  const windows = (weekly: number) => ({ five_hour: { utilization: 0.7 }, seven_day: { utilization: weekly } });
+  expect(planLimit({ status: "allowed", isUsingOverage: false, unifiedWindows: windows(0.51) })).toBeNull();
+  expect(planLimit({ status: "allowed", unifiedWindows: windows(0.98) })).toContain("almost");
   expect(planLimit({ status: "rejected" })).toContain("limit");
 });
 

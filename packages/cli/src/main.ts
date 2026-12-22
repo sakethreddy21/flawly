@@ -101,8 +101,9 @@ async function map(args: string[], { cwd, makeBrain }: Deps): Promise<number> {
 
 async function connectClaude(settings: Settings, budget: Budget): Promise<Brain> {
   if (settings.claudeAccess === "api") return new ClaudeBrain(settings, budget);
-  console.log(`Using your Claude ${await checkPlanAccess()} plan through Claude Code.`);
-  return new ClaudeCodeBrain(settings, budget);
+  const command = process.env.CLAUDE_COMMAND || "claude";
+  console.log(`Using your Claude ${await checkPlanAccess(command)} plan through Claude Code.`);
+  return new ClaudeCodeBrain(settings, budget, command);
 }
 
 const costLine = (settings: Settings, spent: number) =>
