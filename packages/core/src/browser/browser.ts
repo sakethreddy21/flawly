@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { chromium, devices, type Browser, type BrowserContext, type Page, type Request } from "playwright";
-import type { ActionKind, DeviceName, Target } from "../schema/records.ts";
+import type { ActionKind, Box, DeviceName, Target } from "../schema/records.ts";
 import { sameOrigin, whyRisky, type ControlFacts } from "../safety/rules.ts";
 import type { Secrets } from "../safety/secrets.ts";
 import { describeRef, withoutRefs } from "./snapshot.ts";
@@ -36,6 +36,8 @@ export interface ActionResult {
   target: Target | null;
   /** Failed requests, script errors and similar that appeared during the action. */
   problems: string[];
+  /** Where the control is now, if the page is still the same one. */
+  box: Box | null;
 }
 
 export interface PageView {
@@ -212,12 +214,14 @@ export class VisitorPage {
     this.#problems = [];
     this.#leftSite = null;
     let target: Target | null = null;
+    let box: Box | null = null;
     const before = { url: this.#page.url(), outline: withoutRefs(this.#outline) };
     const done = (outcome: ActionResult["outcome"], message: string): ActionResult => ({
       outcome,
       message,
       target,
       problems: this.#problems,
+      box,
     });
 
     try {
@@ -226,10 +230,12 @@ export class VisitorPage {
         if (target) target.name = this.#options.secrets.redact(target.name);
       }
       const refusal = await this.#refusal(action);
+      if (refusal) box = await this.#boxOf(action.ref);
       if (refusal) return done("refused", refusal);
       await this.#perform(action);
     } catch (error) {
       await this.#settle();
+      box = await this.#boxOf(action.ref);
       return done("failed", shortError(error));
     }
 
@@ -242,8 +248,17 @@ export class VisitorPage {
     }
     if (action.kind === "look") return done("no_change", "Took a picture of the page");
     const after = withoutRefs(await this.#page.ariaSnapshot({ mode: "ai" }));
+    if (this.#page.url() === before.url) box = await this.#boxOf(action.ref);
     const changed = this.#page.url() !== before.url || after !== before.outline;
     return done(changed ? "changed" : "no_change", changed ? "The page changed" : "Nothing visible changed on the page");
+  }
+
+  async #boxOf(ref: string | null | undefined): Promise<Box | null> {
+    const size = this.#page.viewportSize();
+    if (!ref || !size) return null;
+    const box = await this.#page.locator(`aria-ref=${ref}`).boundingBox({ timeout: 500 }).catch(() => null);
+    if (!box || box.y + box.height < 0 || box.y > size.height) return null;
+    return { x: box.x / size.width, y: box.y / size.height, width: box.width / size.width, height: box.height / size.height };
   }
 
   async #refusal(action: Action): Promise<string | null> {

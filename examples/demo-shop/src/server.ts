@@ -1,8 +1,16 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
 import { cartPage, checkoutPage, listPage, messagePage, orderPage, productPage } from "./pages.ts";
 import { products } from "./products.ts";
+
+const font = (file: string) => readFileSync(fileURLToPath(import.meta.resolve(file)));
+const fonts: Record<string, Buffer> = {
+  "/fonts/young-serif.woff2": font("@fontsource/young-serif/files/young-serif-latin-400-normal.woff2"),
+  "/fonts/figtree.woff2": font("@fontsource-variable/figtree/files/figtree-latin-wght-normal.woff2"),
+};
 
 export type ShopMode = "working" | "broken";
 export type Cart = Map<string, number>;
@@ -57,6 +65,9 @@ export async function startShop(options: { mode: ShopMode; port?: number }) {
       cart.clear();
       return json(res, 201, { id });
     }
+
+    const fontFile = fonts[url.pathname];
+    if (req.method === "GET" && fontFile) return send(res, 200, "font/woff2", fontFile);
 
     const product = products.find((p) => url.pathname === `/tea/${p.id}`);
     if (req.method === "GET" && product) return html(res, productPage(count, product));
@@ -114,8 +125,8 @@ async function readJson(req: IncomingMessage): Promise<any> {
   }
 }
 
-function send(res: ServerResponse, status: number, type: string, body: string) {
-  res.writeHead(status, { "content-type": `${type}; charset=utf-8` }).end(body);
+function send(res: ServerResponse, status: number, type: string, body: string | Buffer) {
+  res.writeHead(status, { "content-type": typeof body === "string" ? `${type}; charset=utf-8` : type }).end(body);
 }
 const html = (res: ServerResponse, body: string, status = 200) => send(res, status, "text/html", body);
 const json = (res: ServerResponse, status: number, body: unknown) =>

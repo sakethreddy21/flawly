@@ -53,6 +53,10 @@ export type App = z.infer<typeof App>;
 export const FlowsFile = z.object({ version: z.literal(1), app: App, flows: z.array(Flow) });
 export type FlowsFile = z.infer<typeof FlowsFile>;
 
+/** Where a control sits on the screenshot. All four numbers are shares of the picture, from 0 to 1. */
+export const Box = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() });
+export type Box = z.infer<typeof Box>;
+
 export const Step = z.object({
   position: z.number().int(),
   action: ActionKind,
@@ -65,6 +69,8 @@ export const Step = z.object({
   message: z.string(),
   problems: z.array(z.string()),
   screenshotPath: z.string().nullable(),
+  /** The control that was used, if it is still on the page after the step. */
+  box: Box.nullable().optional(),
   source: z.enum(["ai", "replay"]),
   createdAt: z.string(),
 });

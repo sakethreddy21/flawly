@@ -6,7 +6,7 @@ import { pageContent } from "../src/ai/prompts.ts";
 import { Budget, costOf, estimateRunCost } from "../src/ai/cost.ts";
 import { describeRef, findTarget, parseSnapshot, pathShape } from "../src/browser/snapshot.ts";
 import { parseSettings } from "../src/config/settings.ts";
-import { renderReport } from "../src/report/report.ts";
+import { headline, renderReport } from "../src/report/report.ts";
 import { collectIssues, exitCode, summarize } from "../src/run/run.ts";
 import { isRiskyLink, mayPressWhileMapping, whyRisky, type ControlFacts } from "../src/safety/rules.ts";
 import { Secrets } from "../src/safety/secrets.ts";
@@ -127,6 +127,15 @@ test("the report escapes text from tested pages", () => {
   expect(html).not.toContain("<script>alert");
   expect(html).not.toContain("<b>fails");
   expect(html).toContain("0 of 1 checks passed");
+});
+
+test("the report says how the app is doing, and does not blame it for our safety rules", () => {
+  const flows = [flow("Buy"), flow("Search")];
+  const result = (status: Session["status"], stoppedBy: Session["stoppedBy"], flowId = "buy") => ({ flowId, device: "desktop" as const, status, stoppedBy, summary: "" });
+  const good = result("pass", null, "search");
+  expect(headline({ flows, results: [result("blocked", "app"), good] })).toBe("1 of 2 flows is broken");
+  expect(headline({ flows, results: [result("blocked", "safety"), good] })).toBe("1 of 2 flows could not be checked");
+  expect(headline({ flows, results: [result("pass", null), good] })).toBe("All 2 flows work");
 });
 
 test("page text cannot close its own wrapper", () => {

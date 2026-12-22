@@ -1,23 +1,38 @@
 import { euros, products, type Product } from "./products.ts";
 import { totalOf, type Cart } from "./server.ts";
+import { backdrop, tin } from "./tins.ts";
 
 const esc = (text: string) =>
   text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const styles = `
-:root{--ink:#24302a;--paper:#f7f5ee;--leaf:#2f5d47;--line:#d9d5c7}
-*{box-sizing:border-box}body{margin:0;font:16px/1.5 Georgia,serif;color:var(--ink);background:var(--paper)}
-header{display:flex;justify-content:space-between;align-items:center;padding:16px 24px;border-bottom:1px solid var(--line)}
-header a{color:inherit;text-decoration:none}.brand{font-size:22px;font-weight:700}
-main{max-width:920px;margin:0 auto;padding:24px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:20px;padding:0;list-style:none}
-.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px}.card h2{font-size:18px;margin:10px 0 2px}
-.tin{height:120px;border-radius:6px}.big{height:260px;margin-bottom:16px}
-button,.button{display:inline-block;font:inherit;background:var(--leaf);color:#fff;border:0;border-radius:6px;padding:10px 16px;cursor:pointer;text-decoration:none}
-button.small{padding:4px 12px}input{font:inherit;padding:9px;border:1px solid #a9a693;border-radius:6px;width:100%}
-label{display:block;margin:0 0 12px}form.search{display:flex;gap:8px;max-width:420px}
-table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px 4px;border-bottom:1px solid var(--line)}
-form.checkout{max-width:460px}`;
+@font-face{font-family:"Young Serif";src:url(/fonts/young-serif.woff2) format("woff2");font-display:block}
+@font-face{font-family:Figtree;src:url(/fonts/figtree.woff2) format("woff2");font-weight:300 900;font-display:block}
+:root{--ink:#17382b;--soft:#567064;--page:#eef3ec;--card:#fff;--leaf:#1f5a41;--line:#cfdbd0}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 Figtree,sans-serif;color:var(--ink);background:var(--page)}
+main a{color:var(--leaf)}h1,h2,.brand,.tin-name{font-family:"Young Serif",serif;font-weight:400}h1{font-size:44px;line-height:1.1;margin:0 0 10px;letter-spacing:-.01em}
+.tin-name{font-size:17px}.tin-weight{font:600 9px Figtree,sans-serif;letter-spacing:.04em}
+header{display:flex;justify-content:space-between;align-items:center;padding:18px 40px;background:var(--ink);color:#fff}
+header a{color:inherit;text-decoration:none}.brand{font-size:24px}header nav a{display:block;border:1.5px solid #ffffff59;border-radius:99px;padding:7px 18px;font-weight:600}
+main{max-width:1200px;margin:0 auto;padding:36px 40px}.lead{color:var(--soft);font-size:18px;margin:0}
+.top{display:flex;justify-content:space-between;align-items:end;gap:24px;flex-wrap:wrap}
+.status{min-height:24px;margin:14px 0;font-weight:600;color:var(--leaf)}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,280px));gap:20px;padding:0;margin:0;list-style:none}
+.card{background:var(--card);border-radius:18px;overflow:hidden}.card .info{padding:16px 18px 18px}.card h2{font-size:21px;line-height:1.2;margin:0}.card a{color:inherit;text-decoration:none}
+.card p{margin:2px 0 14px;color:var(--soft)}.card button{width:100%}
+.shelf{display:grid;place-items:end center;height:270px;padding:0 0 18px}.shelf .tin{height:220px}
+.product{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center}.product .shelf{height:520px;border-radius:24px;place-items:center;padding:0}.product .shelf .tin{height:400px}.product p{font-size:18px}.price{font-weight:700}
+button,.button{display:inline-block;font:inherit;font-weight:600;background:var(--leaf);color:#fff;border:0;border-radius:99px;padding:11px 22px;cursor:pointer;text-decoration:none}
+button.small{margin-left:6px;padding:0;width:32px;height:32px;background:var(--page);color:var(--ink)}
+input{font:inherit;padding:11px 14px;border:1.5px solid var(--line);border-radius:12px;width:100%;background:#fff;color:inherit}input:focus{outline:3px solid #8fc3a5;border-color:var(--leaf)}
+label{display:block;font-weight:600;font-size:15px}label input{font-weight:400;font-size:16px;margin-top:4px}form.search{display:flex;gap:8px;width:360px}
+.panel{background:var(--card);border-radius:18px;padding:26px 28px}.panel h2{font-size:22px;margin:0 0 12px}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:14px 4px;border-bottom:1px solid var(--line)}td:last-child,th:last-child{text-align:right}thead th{font-size:14px;color:var(--soft)}
+.item{display:flex;align-items:center;gap:16px;font-weight:600}.item .thumb{width:56px;height:64px;border-radius:10px;display:grid;place-items:center}.item .tin{height:52px}
+.total{display:flex;justify-content:space-between;font-size:20px;margin:18px 0}.cart{max-width:760px}
+.split{display:grid;grid-template-columns:1.5fr 1fr;gap:24px;align-items:start;margin-top:22px}form.checkout{display:grid;grid-template-columns:1fr 1fr;gap:16px}form.checkout .wide{grid-column:1/-1}form.checkout button{grid-column:1/-1;padding:14px;font-size:17px}
+@media(max-width:760px){header{padding:14px 18px}main{padding:22px 18px}h1{font-size:34px}.grid{grid-template-columns:1fr 1fr;gap:12px}.shelf{height:170px;padding-bottom:12px}.shelf .tin{height:140px}
+.card .info{padding:12px}.card h2{font-size:18px}.card button{padding:10px 4px}form.search{width:100%}.product,.split{grid-template-columns:1fr;gap:20px}.product .shelf{height:300px}.product .shelf .tin{height:240px}.split aside{order:-1}.panel{padding:18px}.split aside .items{display:none}.split aside .total{margin:0}.split{gap:12px;margin-top:14px}form.checkout{gap:11px}.item .thumb{display:none}}`;
 
 const layout = (count: number, title: string, body: string, script = "") => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -29,6 +44,8 @@ const post=(url,data)=>fetch(url,{method:'POST',headers:{'content-type':'applica
 ${script}
 </script></body></html>`;
 
+const shelf = (p: Product, className = "shelf") => `<div class="${className}" style="background:${backdrop(p)}">${tin(p)}</div>`;
+
 const addScript = `
 for(const b of document.querySelectorAll('[data-add]'))b.addEventListener('click',async()=>{
   const res=await post('/api/cart',{id:b.dataset.add,quantity:1});
@@ -39,46 +56,51 @@ for(const b of document.querySelectorAll('[data-add]'))b.addEventListener('click
 
 export function listPage(count: number, query: string) {
   const found = products.filter((p) => `${p.name} ${p.blurb}`.toLowerCase().includes(query.trim().toLowerCase()));
-  const cards = found.map((p) => `<li class="card"><div class="tin" style="background:${p.color}"></div>
+  const cards = found.map((p) => `<li class="card">${shelf(p)}<div class="info">
 <h2><a href="/tea/${p.id}">${esc(p.name)}</a></h2><p>${euros(p.price)}</p>
-<button type="button" data-add="${p.id}" data-name="${esc(p.name)}">Add to cart</button></li>`).join("");
-  return layout(count, "Loose leaf tea", `<h1>${query ? `Results for “${esc(query)}”` : "Loose leaf tea"}</h1>
-<form class="search" action="/" role="search"><input name="q" aria-label="Search teas" value="${esc(query)}"><button>Search</button></form>
-<p id="status" role="status"></p>${found.length ? `<ul class="grid">${cards}</ul>` : "<p>No teas match your search.</p>"}`, addScript);
+<button type="button" data-add="${p.id}" data-name="${esc(p.name)}">Add to cart</button></div></li>`).join("");
+  return layout(count, "Loose leaf tea", `<div class="top"><div><h1>${query ? `Results for “${esc(query)}”` : "Loose leaf tea"}</h1><p class="lead">Small batches, blended in our own kitchen.</p></div>
+<form class="search" action="/" role="search"><input name="q" aria-label="Search teas" value="${esc(query)}"><button>Search</button></form></div>
+<p id="status" class="status" role="status"></p>${found.length ? `<ul class="grid">${cards}</ul>` : "<p>No teas match your search.</p>"}`, addScript);
 }
 
 export function productPage(count: number, p: Product) {
-  return layout(count, p.name, `<div class="tin big" style="background:${p.color}"></div><h1>${esc(p.name)}</h1>
-<p>${esc(p.blurb)}</p><p>${euros(p.price)} for 100 g</p>
+  return layout(count, p.name, `<div class="product">${shelf(p)}<div><h1>${esc(p.name)}</h1>
+<p>${esc(p.blurb)}</p><p class="price">${euros(p.price)} for 100 g</p>
 <button type="button" data-add="${p.id}" data-name="${esc(p.name)}">Add to cart</button>
-<p id="status" role="status"></p><p><a href="/">Back to all teas</a></p>`, addScript);
+<p id="status" class="status" role="status"></p><p><a href="/">Back to all teas</a></p></div></div>`, addScript);
 }
 
 export function cartPage(count: number, cart: Cart) {
   if (!count) return layout(count, "Your cart", `<h1>Your cart</h1><p>Your cart is empty.</p><p><a href="/">Browse teas</a></p>`);
   const rows = [...cart].map(([id, quantity]) => {
     const p = products.find((item) => item.id === id)!;
-    return `<tr><td>${esc(p.name)}</td><td>${quantity}
+    return `<tr><td><div class="item">${shelf(p, "thumb")}${esc(p.name)}</div></td><td>${quantity}
 <button class="small" data-id="${id}" data-change="-1" aria-label="One less ${esc(p.name)}">−</button>
 <button class="small" data-id="${id}" data-change="1" aria-label="One more ${esc(p.name)}">+</button></td>
 <td>${euros(p.price * quantity)}</td></tr>`;
   }).join("");
-  return layout(count, "Your cart", `<h1>Your cart</h1><table><thead><tr><th>Tea</th><th>Quantity</th><th>Price</th></tr></thead>
-<tbody>${rows}</tbody></table><p><strong>Total ${euros(totalOf(cart))}</strong></p><a class="button" href="/checkout">Go to checkout</a>`, `
+  return layout(count, "Your cart", `<div class="cart"><h1>Your cart</h1><div class="panel"><table><thead><tr><th>Tea</th><th>Quantity</th><th>Price</th></tr></thead>
+<tbody>${rows}</tbody></table><p class="total"><strong>Total</strong> <strong>${euros(totalOf(cart))}</strong></p><a class="button" href="/checkout">Go to checkout</a></div></div>`, `
 for(const b of document.querySelectorAll('[data-change]'))b.addEventListener('click',async()=>{
   await post('/api/cart',{id:b.dataset.id,quantity:Number(b.dataset.change)});location.reload();
 });`);
 }
 
 export function checkoutPage(count: number, cart: Cart) {
-  return layout(count, "Checkout", `<h1>Checkout</h1><p>This is a demo shop. No real payment is taken.</p>
-<form class="checkout"><label>Full name<input name="name" autocomplete="name" required></label>
-<label>Email<input name="email" type="email" autocomplete="email" required></label>
-<label>Street and number<input name="street" autocomplete="street-address" required></label>
+  const items = [...cart].map(([id, quantity]) => {
+    const p = products.find((item) => item.id === id)!;
+    return `<div class="item">${shelf(p, "thumb")}<span>${quantity} × ${esc(p.name)}</span></div>`;
+  }).join("");
+  return layout(count, "Checkout", `<h1>Checkout</h1><p class="lead">This is a demo shop. No real payment is taken.</p>
+<div class="split"><form class="checkout panel"><label class="wide">Full name<input name="name" autocomplete="name" required></label>
+<label class="wide">Email<input name="email" type="email" autocomplete="email" required></label>
+<label class="wide">Street and number<input name="street" autocomplete="street-address" required></label>
 <label>Postcode<input name="postcode" autocomplete="postal-code" required></label>
 <label>City<input name="city" autocomplete="address-level2" required></label>
-<label>Card number<input name="card" autocomplete="cc-number" inputmode="numeric" required></label>
-<p><strong>Total ${euros(totalOf(cart))}</strong></p><button>Place order</button></form>`, `
+<label class="wide">Card number<input name="card" autocomplete="cc-number" inputmode="numeric" required></label>
+<button>Place order</button></form>
+<aside class="panel"><div class="items"><h2>Your order</h2>${items}</div><p class="total"><strong>Total</strong> <strong>${euros(totalOf(cart))}</strong></p></aside></div>`, `
 document.querySelector('form.checkout').addEventListener('submit',async(event)=>{
   event.preventDefault();
   const {card,...details}=Object.fromEntries(new FormData(event.target));
