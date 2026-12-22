@@ -5,6 +5,7 @@ export { mergeFlows, Store } from "./schema/store.ts";
 export { Secrets } from "./safety/secrets.ts";
 export type { Brain } from "./ai/brain.ts";
 export { ClaudeBrain } from "./ai/claude.ts";
+export { checkPlanAccess, ClaudeCodeBrain } from "./ai/claude-code.ts";
 export { Budget, estimateRunCost } from "./ai/cost.ts";
 export { crawl, findFlows } from "./map/map.ts";
 export { exitCode, runFlows } from "./run/run.ts";

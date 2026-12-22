@@ -35,11 +35,14 @@ export class Budget {
   }
   check() {
     if (this.spent >= this.limit) {
-      throw new BrainError(`Stopped at the cost limit of $${this.limit.toFixed(2)}. Raise maxCostUsd to continue.`, { fatal: true });
+      throw new BrainError(`Stopped at the cost limit of $${this.limit.toFixed(2)} (at API prices). Raise maxCostUsd to continue.`, { fatal: true });
     }
   }
   add(model: string, use: TokenUse) {
-    this.spent += costOf(model, use);
+    this.addUsd(costOf(model, use));
+  }
+  addUsd(amount: number) {
+    this.spent += amount;
   }
 }
 

@@ -79,6 +79,7 @@ export async function runFlows(input: RunInput): Promise<Run> {
     origin: file.app.origin,
     mode: input.mode,
     model: settings.model,
+    claudeAccess: settings.claudeAccess,
     estimatedCostUsd: input.estimatedCostUsd,
     actualCostUsd: input.budget.spent,
     createdAt: createdAt.toISOString(),

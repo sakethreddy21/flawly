@@ -4,6 +4,8 @@ import { z } from "zod";
 import { PRODUCT } from "./product.ts";
 
 const Settings = z.strictObject({
+  /** "api" pays per request. "plan" uses your own Claude plan through Claude Code, for local use only. */
+  claudeAccess: z.enum(["api", "plan"]).default("api"),
   model: z.string().default("claude-opus-5-6"),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("medium"),
   /** Most actions one AI user may take in one attempt. */

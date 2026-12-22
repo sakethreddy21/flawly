@@ -120,6 +120,8 @@ export const Run = z.object({
   origin: z.string(),
   mode: z.enum(["all_flows", "selected_flows"]),
   model: z.string(),
+  claudeAccess: z.enum(["api", "plan"]),
+  /** At API prices. With "plan" access nothing is charged per request. */
   estimatedCostUsd: z.number(),
   actualCostUsd: z.number(),
   createdAt: z.string(),

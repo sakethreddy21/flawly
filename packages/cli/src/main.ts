@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
   Budget,
+  checkPlanAccess,
   ClaudeBrain,
+  ClaudeCodeBrain,
   crawl,
   DeviceName,
   estimateRunCost,
@@ -41,12 +43,12 @@ Test only sites you own or have permission to test.`;
 /** Lets tests run the commands with a scripted AI. */
 export interface Deps {
   cwd: string;
-  makeBrain: (settings: Settings, budget: Budget) => Brain;
+  makeBrain: (settings: Settings, budget: Budget) => Brain | Promise<Brain>;
 }
 
 export async function main(argv: string[], deps?: Partial<Deps>): Promise<number> {
   const cwd = deps?.cwd ?? process.cwd();
-  const makeBrain = deps?.makeBrain ?? ((settings, budget) => new ClaudeBrain(settings, budget));
+  const makeBrain = deps?.makeBrain ?? connectClaude;
   try {
     if (existsSync(join(cwd, ".env"))) process.loadEnvFile(join(cwd, ".env"));
     const [command, ...rest] = argv;
@@ -81,7 +83,7 @@ async function map(args: string[], { cwd, makeBrain }: Deps): Promise<number> {
   const settings = loadSettings(cwd);
   const store = new Store(cwd);
   const budget = new Budget(settings.maxCostUsd);
-  const brain = makeBrain(settings, budget);
+  const brain = await makeBrain(settings, budget);
   const existing = store.readFlows(url.origin);
 
   console.log(`Exploring ${url.origin}. Forms are read, never submitted.`);
@@ -90,12 +92,21 @@ async function map(args: string[], { cwd, makeBrain }: Deps): Promise<number> {
   const file = mergeFlows(existing, url.origin, await findFlows(brain, site));
   const path = store.writeFlows(file);
   const added = file.flows.length - (existing?.flows.length ?? 0);
-  console.log(`\n${added} new flow${added === 1 ? "" : "s"}. AI cost $${budget.spent.toFixed(2)}.\n`);
+  console.log(`\n${added} new flow${added === 1 ? "" : "s"}. ${costLine(settings, budget.spent)}.\n`);
   printFlows(file.flows);
   console.log(`\nSaved in ${path}. Edit it freely. To delete a flow, set "deletedAt" to a date; to restore it, set it back to null.`);
   console.log(`Next: ${cmd} qa --url ${url.origin} --all-flows`);
   return 0;
 }
+
+async function connectClaude(settings: Settings, budget: Budget): Promise<Brain> {
+  if (settings.claudeAccess === "api") return new ClaudeBrain(settings, budget);
+  console.log(`Using your Claude ${await checkPlanAccess()} plan through Claude Code.`);
+  return new ClaudeCodeBrain(settings, budget);
+}
+
+const costLine = (settings: Settings, spent: number) =>
+  settings.claudeAccess === "plan" ? `Claude plan use: worth about $${spent.toFixed(2)} at API prices` : `AI cost: $${spent.toFixed(2)}`;
 
 function listFlows(args: string[], cwd: string): number {
   const { positionals } = parseArgs({ args, allowPositionals: true });
@@ -137,7 +148,12 @@ async function qa(args: string[], { cwd, makeBrain }: Deps): Promise<number> {
   const estimate = estimateRunCost(settings.model, flows, devices, replay);
   const budget = new Budget(settings.maxCostUsd);
   console.log(`${flows.length} flows on ${devices.join(" and ")}, with ${settings.model}.`);
-  console.log(`Estimated AI cost: about $${estimate.toFixed(2)}. Failures cost extra. The run stops at $${budget.limit.toFixed(2)}.\n`);
+  console.log(
+    settings.claudeAccess === "plan"
+      ? `This uses your Claude plan, worth about $${estimate.toFixed(2)} at API prices. It stops at $${budget.limit.toFixed(2)} worth.\n`
+      : `Estimated AI cost: about $${estimate.toFixed(2)}. Failures cost extra. The run stops at $${budget.limit.toFixed(2)}.\n`,
+  );
+  const brain = await makeBrain(settings, budget);
 
   const run = await runFlows({
     file,
@@ -147,7 +163,7 @@ async function qa(args: string[], { cwd, makeBrain }: Deps): Promise<number> {
     replay,
     headed: values.headed ?? false,
     estimatedCostUsd: estimate,
-    brain: makeBrain(settings, budget),
+    brain,
     budget,
     settings,
     secrets: new Secrets(settings.secrets),
@@ -158,7 +174,7 @@ async function qa(args: string[], { cwd, makeBrain }: Deps): Promise<number> {
   const report = writeReport(run, store.runDir(run.id));
 
   for (const issue of run.issues) console.log(`\n${issue.severity.toUpperCase()}: ${issue.title}\n${issue.explanation}`);
-  console.log(`\nAI cost: $${run.actualCostUsd.toFixed(2)}\nReport: ${report}`);
+  console.log(`\n${costLine(settings, run.actualCostUsd)}\nReport: ${report}`);
   return exitCode(run);
 }
 

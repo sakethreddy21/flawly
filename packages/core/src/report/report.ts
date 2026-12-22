@@ -43,7 +43,7 @@ ${sessions.map((session, i) => renderSession(session, sessions.length, i === ses
 <title>${esc(`${passed} of ${run.results.length} checks passed`)} | ${PRODUCT.name}</title><style>${styles}</style></head><body>
 <header><p class="brand">${PRODUCT.name}</p>
 <h1>${passed} of ${run.results.length} checks passed</h1>
-<p class="meta">${esc(run.origin)} · <time datetime="${run.createdAt}">${esc(run.createdAt.slice(0, 16).replace("T", " "))} UTC</time> · ${seconds} s · AI cost $${run.actualCostUsd.toFixed(2)} (estimated $${run.estimatedCostUsd.toFixed(2)})</p></header>
+<p class="meta">${esc(run.origin)} · <time datetime="${run.createdAt}">${esc(run.createdAt.slice(0, 16).replace("T", " "))} UTC</time> · ${seconds} s · ${run.claudeAccess === "plan" ? `used your Claude plan (worth about $${run.actualCostUsd.toFixed(2)} at API prices)` : `AI cost $${run.actualCostUsd.toFixed(2)} (estimated $${run.estimatedCostUsd.toFixed(2)})`}</p></header>
 <main>
 ${run.issues.length ? `<h2>Issues</h2>${run.issues.map((issue) => renderIssue(issue, flowName(issue.flowId))).join("")}` : ""}
 <h2>Results</h2><div class="scroll"><table><thead><tr><th>Flow</th>${devices.map((d) => `<th>${DEVICE[d]}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>

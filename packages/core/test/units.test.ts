@@ -1,7 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { expect, test, vi } from "vitest";
 import type { VisitorTask } from "../src/ai/brain.ts";
-import { ClaudeBrain, pageContent } from "../src/ai/claude.ts";
+import { ClaudeBrain } from "../src/ai/claude.ts";
+import { pageContent } from "../src/ai/prompts.ts";
 import { Budget, costOf, estimateRunCost } from "../src/ai/cost.ts";
 import { describeRef, findTarget, parseSnapshot, pathShape } from "../src/browser/snapshot.ts";
 import { parseSettings } from "../src/config/settings.ts";
@@ -118,7 +119,7 @@ test("the report escapes text from tested pages", () => {
   const sessions = [session("blocked", { summary: "<script>alert(1)</script>" })];
   const result = summarize("buy", "desktop", sessions);
   const run: Run = {
-    version: 1, id: "r", origin: "http://a.test", mode: "all_flows", model: "m", estimatedCostUsd: 0, actualCostUsd: 0,
+    version: 1, id: "r", origin: "http://a.test", mode: "all_flows", model: "m", claudeAccess: "api", estimatedCostUsd: 0, actualCostUsd: 0,
     createdAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:00:09.000Z",
     flows: [flow("Buy")], results: [result], sessions, issues: collectIssues([{ sessions, result }]),
   };
