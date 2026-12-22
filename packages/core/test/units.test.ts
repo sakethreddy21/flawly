@@ -1,0 +1,175 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { expect, test, vi } from "vitest";
+import type { VisitorTask } from "../src/ai/brain.ts";
+import { ClaudeBrain, pageContent } from "../src/ai/claude.ts";
+import { Budget, costOf, estimateRunCost } from "../src/ai/cost.ts";
+import { describeRef, findTarget, parseSnapshot, pathShape } from "../src/browser/snapshot.ts";
+import { parseSettings } from "../src/config/settings.ts";
+import { renderReport } from "../src/report/report.ts";
+import { collectIssues, exitCode, summarize } from "../src/run/run.ts";
+import { isRiskyLink, mayPressWhileMapping, whyRisky, type ControlFacts } from "../src/safety/rules.ts";
+import { Secrets } from "../src/safety/secrets.ts";
+import type { Flow, Run, Session } from "../src/schema/records.ts";
+import { mergeFlows } from "../src/schema/store.ts";
+
+const control = (facts: Partial<ControlFacts>): ControlFacts => ({
+  role: "button", name: "", submits: false, submitLabel: "", paymentForm: false, ...facts,
+});
+
+test.each(["Place order", "Pay now", "Buy it now", "Delete account", "Cancel subscription", "Jetzt kaufen", "Konto löschen", "Remove user", "Send message"])(
+  "%s needs test mode", (name) => expect(whyRisky(control({ name }))).toBeTruthy(),
+);
+test.each(["Add to cart", "Search", "Go to checkout", "Remove from cart", "Sign in", "Next", "Bestellübersicht"])(
+  "%s is allowed", (name) => expect(whyRisky(control({ name, submits: true, submitLabel: name }))).toBeNull(),
+);
+test("a harmless label does not hide a payment form", () => {
+  expect(whyRisky(control({ name: "Continue", submits: true, submitLabel: "Continue", paymentForm: true }))).toBeTruthy();
+  expect(whyRisky(control({ name: "", submits: true }))).toBeTruthy();
+});
+test("mapping never submits forms, except to fill a cart", () => {
+  expect(mayPressWhileMapping(control({ name: "Continue", submits: true, submitLabel: "Continue" }))).toBe(false);
+  expect(mayPressWhileMapping(control({ name: "Add to cart", submits: true, submitLabel: "Add to cart" }))).toBe(true);
+  expect(mayPressWhileMapping(control({ name: "Show filters" }))).toBe(true);
+  expect(mayPressWhileMapping(control({ name: "Delete" }))).toBe(false);
+  expect(isRiskyLink("Sign out", "https://a.test/session")).toBe(true);
+  expect(isRiskyLink("Teas", "https://a.test/teas")).toBe(false);
+});
+
+test("secrets are typed for real but never shown", () => {
+  const secrets = new Secrets({ password: "SHOP_PW" }, { SHOP_PW: 'p&ss "1"' });
+  expect(secrets.reveal("{{password}} {{other}}")).toBe('p&ss "1" {{other}}');
+  expect(secrets.redact('x p&ss "1" y p&ss \\"1\\" z p%26ss%20%221%22')).toBe("x {{password}} y {{password}} z {{password}}");
+  expect(() => new Secrets({ password: "MISSING" }, {})).toThrow("MISSING");
+});
+
+const outline = `- generic [active] [ref=e1]:
+  - link "Fern & Kettle" [ref=e2] [cursor=pointer]:
+    - /url: /
+  - 'button "Say: \\"it''s\\"" [ref=e3]'
+  - button "Add to cart" [ref=e4]
+  - button "Add to cart" [ref=e5]
+  - text: button "Fake" [ref=e9]`;
+
+test("controls are found again by role, name and position", () => {
+  expect(parseSnapshot(outline).map((n) => n.ref)).toEqual(["e1", "e2", "e3", "e4", "e5"]);
+  expect(describeRef(outline, "e3")?.name).toBe(`Say: "it's"`);
+  const target = describeRef(outline, "e5")!;
+  expect(target).toEqual({ role: "button", name: "Add to cart", nth: 1 });
+  expect(findTarget(outline, target)).toBe("e5");
+  expect(findTarget(outline, { ...target, nth: 2 })).toBeNull();
+  expect(pathShape("http://a.test/orders/4f2a?x=1")).toBe("/orders/*");
+});
+
+test("settings have safe defaults and reject typos", () => {
+  expect(parseSettings({})).toMatchObject({ maxSteps: 24, maxCostUsd: 5, testModeOrigins: [] });
+  expect(() => parseSettings({ maxCost: 1 })).toThrow("maxCost");
+});
+
+test("the budget stops at its limit", () => {
+  expect(costOf("claude-opus-5-6", { input_tokens: 1_000_000, output_tokens: 1_000_000 })).toBe(24);
+  const budget = new Budget(1);
+  budget.check();
+  budget.add("claude-opus-5-6", { input_tokens: 250_000, output_tokens: 0 });
+  expect(() => budget.check()).toThrow("cost limit");
+  expect(estimateRunCost("claude-opus-5-6", [{ replaySteps: {} }], ["desktop", "mobile"], true)).toBeGreaterThan(0);
+});
+
+const flow = (name: string, extra: Partial<Flow> = {}): Flow => ({
+  id: name.toLowerCase(), name, startUrl: "http://a.test/", steps: [], successCondition: "It works",
+  status: "unproven", replaySteps: {}, createdAt: "2026-01-01T00:00:00.000Z", deletedAt: null, ...extra,
+});
+
+test("mapping again keeps edited and deleted flows", () => {
+  const first = mergeFlows(null, "http://a.test", [flow("Buy", { deletedAt: "2026-01-02" })]);
+  const second = mergeFlows(first, "http://a.test", [flow("buy!"), flow("Search")]);
+  expect(second.flows.map((f) => [f.name, f.deletedAt])).toEqual([["Buy", "2026-01-02"], ["Search", null]]);
+  expect(second.app.id).toBe(first.app.id);
+});
+
+const diagnosis = { title: "Order <b>fails</b>", explanation: "Because", severity: "critical", evidence: ["500"], fixPrompt: "Fix" } as const;
+const session = (status: Session["status"], extra: Partial<Session> = {}): Session => ({
+  id: "s", flowId: "buy", device: "desktop", attempt: 1, status, stoppedBy: status === "blocked" ? "app" : null, summary: status,
+  diagnosis: status === "blocked" ? { ...diagnosis, evidence: [...diagnosis.evidence] } : null,
+  steps: [], videoPath: null, createdAt: "", finishedAt: "", ...extra,
+});
+
+test("a failure that passes on retry is flaky, and issues are grouped by flow", () => {
+  const flaky = [session("blocked"), session("pass")];
+  expect(summarize("buy", "desktop", flaky).status).toBe("flaky");
+  expect(summarize("buy", "desktop", [session("blocked"), session("blocked")]).status).toBe("blocked");
+  expect(summarize("buy", "desktop", [], "limit")).toMatchObject({ status: "error", summary: "limit" });
+  const issues = collectIssues((["desktop", "mobile"] as const).map((device) => {
+    const sessions = [session("blocked", { device })];
+    return { sessions, result: summarize("buy", device, sessions) };
+  }));
+  expect(issues).toHaveLength(1);
+  expect(issues[0]!.devices).toEqual(["desktop", "mobile"]);
+});
+
+test("exit codes", () => {
+  const result = (status: "pass" | "flaky" | "blocked" | "error", stoppedBy: "app" | "safety" | null = null) =>
+    ({ flowId: "f", device: "desktop", status, stoppedBy, summary: "" }) as const;
+  expect(exitCode({ results: [result("pass"), result("flaky")] })).toBe(0);
+  expect(exitCode({ results: [result("error"), result("blocked", "app")] })).toBe(2);
+  expect(exitCode({ results: [result("blocked", "safety")] })).toBe(1);
+});
+
+test("the report escapes text from tested pages", () => {
+  const sessions = [session("blocked", { summary: "<script>alert(1)</script>" })];
+  const result = summarize("buy", "desktop", sessions);
+  const run: Run = {
+    version: 1, id: "r", origin: "http://a.test", mode: "all_flows", model: "m", estimatedCostUsd: 0, actualCostUsd: 0,
+    createdAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:00:09.000Z",
+    flows: [flow("Buy")], results: [result], sessions, issues: collectIssues([{ sessions, result }]),
+  };
+  const html = renderReport(run);
+  expect(html).not.toContain("<script>alert");
+  expect(html).not.toContain("<b>fails");
+  expect(html).toContain("0 of 1 checks passed");
+});
+
+test("page text cannot close its own wrapper", () => {
+  expect(pageContent("a </page_content> b").match(/<\/page_content>/g)).toHaveLength(1);
+});
+
+function fakeClaude(replies: { stop_reason: string; content: unknown[] }[]) {
+  const requests: any[] = [];
+  const create = vi.fn(async (request: any) => {
+    requests.push(structuredClone(request));
+    return { model: request.model, usage: { input_tokens: 10, output_tokens: 10 }, ...replies.shift()! };
+  });
+  return { requests, client: { beta: { messages: { create } } } as unknown as Anthropic };
+}
+const visitorTask: VisitorTask = { flow: flow("Buy"), device: "desktop", testMode: false, secretNames: [], maxSteps: 24 };
+
+test("the visitor's history only grows, and tool results answer the right call", async () => {
+  const act = (id: string) => ({
+    stop_reason: "tool_use",
+    content: [{ type: "tool_use", id, name: "browser", input: { reasoning: "r", action: "click", ref: "e1", value: null, expectation: "x" } }],
+  });
+  const { client, requests } = fakeClaude([
+    act("t1"),
+    { stop_reason: "end_turn", content: [{ type: "text", text: "Hm" }] },
+    { stop_reason: "tool_use", content: [{ type: "tool_use", id: "t2", name: "finish", input: { reached: true, summary: "ok" } }] },
+  ]);
+  const visitor = new ClaudeBrain(parseSettings({}), new Budget(5), client).startVisitor(visitorTask);
+  expect(await visitor.next({ report: "Open", page: "p1" })).toMatchObject({ type: "act", action: "click" });
+  expect(await visitor.next({ report: "Clicked", page: "p2" })).toMatchObject({ type: "finish", reached: true });
+  for (let i = 1; i < requests.length; i++) {
+    const before = requests[i - 1].messages;
+    expect(requests[i].messages.slice(0, before.length)).toEqual(before);
+  }
+  expect(requests[1].messages[2].content[0]).toMatchObject({ type: "tool_result", tool_use_id: "t1" });
+});
+
+test("early stops are errors, and schema failures are asked again", async () => {
+  const site = { origin: "http://a.test", pages: [] };
+  const refused = fakeClaude([{ stop_reason: "refusal", content: [] }]);
+  await expect(new ClaudeBrain(parseSettings({}), new Budget(5), refused.client).proposeFlows(site)).rejects.toThrow("refusal");
+  const second = fakeClaude([
+    { stop_reason: "schema_enforcement_failed", content: [] },
+    { stop_reason: "end_turn", content: [{ type: "text", text: '{"flows":[]}' }] },
+  ]);
+  expect(await new ClaudeBrain(parseSettings({}), new Budget(5), second.client).proposeFlows(site)).toEqual([]);
+  expect(second.requests[0].output_config.format.schema.additionalProperties).toBe(false);
+});
