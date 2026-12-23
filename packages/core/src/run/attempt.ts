@@ -7,6 +7,7 @@ import { VisitorPage, type ActionResult, type PageView } from "../browser/browse
 import { findTarget, mainHeading, pathShape, textShape } from "../browser/snapshot.ts";
 import type { Settings } from "../config/settings.ts";
 import { replayClearlyPassed } from "../judge/rules.ts";
+import type { RunEvent } from "../schema/events.ts";
 import type { DeviceName, Flow, Recording, ReplayStep, Session, Step } from "../schema/records.ts";
 import type { Secrets } from "../safety/secrets.ts";
 
@@ -21,7 +22,13 @@ export interface AttemptInput {
   settings: Settings;
   secrets: Secrets;
   runDir: string;
+  signal?: AbortSignal;
+  onEvent?: (event: RunEvent) => void;
 }
+
+type StepIntent = Pick<Step, "action" | "value" | "reasoning" | "expectation" | "source">;
+/** Does one action in the browser, shows it live and keeps it. */
+type Act = (step: StepIntent, ref: string | null) => Promise<ActionResult>;
 
 export interface AttemptOutput {
   session: Session;
@@ -44,6 +51,11 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
   let recording: Recording | null = null;
   let fatal = false;
   let verdict: Pick<Session, "status" | "stoppedBy" | "summary" | "diagnosis">;
+  const check = { flowId: flow.id, device };
+  input.onEvent?.({ type: "attempt", ...check, attempt: input.attempt });
+  const checkStopped = () => {
+    if (input.signal?.aborted) throw new BrainError("The run was stopped before this check finished.", { fatal: true });
+  };
 
   try {
     const page = (visitorPage = await VisitorPage.open(input.browser, {
@@ -54,10 +66,32 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
       videoDir: dir,
     }));
 
-    const record = async (result: ActionResult, step: Pick<Step, "action" | "value" | "reasoning" | "expectation" | "source">) => {
+    /** Shows where the visitor is about to act. Only needed when someone is watching. */
+    const aim = async (step: StepIntent, ref: string | null) => {
+      if (!input.onEvent) return;
+      const { target, box } = await page.pointAt(ref);
+      const name = `aim-${String(steps.length + 1).padStart(2, "0")}.jpg`;
+      const saved = await page.screenshot(join(dir, name)).then(() => true, () => false);
+      input.onEvent({
+        type: "aim",
+        ...check,
+        action: step.action,
+        target,
+        value: step.value,
+        reasoning: secrets.redact(step.reasoning),
+        source: step.source,
+        screenshotPath: saved ? relative(runDir, join(dir, name)) : null,
+        box,
+      });
+    };
+
+    const act: Act = async (step, ref) => {
+      checkStopped();
+      if (steps.length) await aim(step, ref);
+      const result = await page.act({ kind: step.action, ref, value: step.value });
       const name = `step-${String(steps.length + 1).padStart(2, "0")}.jpg`;
       const saved = await page.screenshot(join(dir, name)).then(() => true, () => false);
-      steps.push({
+      const done: Step = {
         ...step,
         position: steps.length + 1,
         target: result.target,
@@ -69,24 +103,23 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
         box: result.box,
         screenshotPath: saved ? relative(runDir, join(dir, name)) : null,
         createdAt: new Date().toISOString(),
-      });
+      };
+      steps.push(done);
+      input.onEvent?.({ type: "step", ...check, step: done });
       return result;
     };
 
-    const opened = await record(await page.act({ kind: "goto", value: flow.startUrl }), {
-      action: "goto",
-      value: flow.startUrl,
-      reasoning: "Open the start page of this flow.",
-      expectation: "The page loads.",
-      source: "replay",
-    });
+    const opened = await act(
+      { action: "goto", value: flow.startUrl, reasoning: "Open the start page of this flow.", expectation: "The page loads.", source: "replay" },
+      null,
+    );
     if (opened.outcome === "failed") throw new Error(`Could not open ${flow.startUrl}: ${opened.message}`);
 
     let view = await page.view();
     const saved = input.replay ? flow.replaySteps[device] : undefined;
     let replayed = false;
     if (saved) {
-      const outcome = await replaySteps(page, saved.steps, record);
+      const outcome = await replaySteps(page, saved.steps, act);
       view = await page.view();
       replayed = outcome === null;
       if (replayed && replayClearlyPassed(saved, steps, page.url, view.outline)) {
@@ -96,7 +129,9 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
     }
 
     // A replay that ran to its end goes straight to the judge. Otherwise the AI takes over.
-    if (!replayed) view = await explore(page, view, record);
+    if (!replayed) view = await explore(page, view, act);
+    checkStopped();
+    input.onEvent?.({ type: "judge", ...check });
 
     const judgement = await brain.judge({
       flow,
@@ -118,7 +153,7 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
   async function explore(
     page: VisitorPage,
     view: PageView,
-    record: (result: ActionResult, step: Pick<Step, "action" | "value" | "reasoning" | "expectation" | "source">) => Promise<ActionResult>,
+    act: Act,
   ): Promise<PageView> {
     const visitor = brain.startVisitor({ flow, device, testMode, secretNames: secrets.names, maxSteps: settings.maxSteps });
     let report =
@@ -131,13 +166,8 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
       const decision: Decision = await visitor.next({ report, page: describeView(view), ...(image && { image }) });
       if (decision.type === "finish") return view;
 
-      const result = await record(await page.act({ kind: decision.action, ref: decision.ref, value: decision.value }), {
-        action: decision.action,
-        value: decision.value,
-        reasoning: decision.reasoning,
-        expectation: decision.expectation,
-        source: "ai",
-      });
+      const { action, value, reasoning, expectation } = decision;
+      const result = await act({ action, value, reasoning, expectation, source: "ai" }, decision.ref);
       view = await page.view();
       image = decision.action === "look" ? await page.screenshot() : undefined;
       const left = settings.maxSteps - used - 1;
@@ -170,7 +200,7 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
 async function replaySteps(
   page: VisitorPage,
   saved: ReplayStep[],
-  record: (result: ActionResult, step: Pick<Step, "action" | "value" | "reasoning" | "expectation" | "source">) => Promise<ActionResult>,
+  act: Act,
 ): Promise<ReplayStep | null> {
   for (const step of saved) {
     let ref: string | null = null;
@@ -184,13 +214,16 @@ async function replaySteps(
     } else {
       await page.view();
     }
-    const result = await record(await page.act({ kind: step.action, ref, value: step.value }), {
-      action: step.action,
-      value: step.value,
-      reasoning: "Repeat a step that worked before.",
-      expectation: step.changed ? "The page changes, as it did before." : "",
-      source: "replay",
-    });
+    const result = await act(
+      {
+        action: step.action,
+        value: step.value,
+        reasoning: "Repeat a step that worked before.",
+        expectation: step.changed ? "The page changes, as it did before." : "",
+        source: "replay",
+      },
+      ref,
+    );
     if (result.outcome === "failed" || result.outcome === "refused") return step;
     if (step.changed && result.outcome === "no_change") return step;
   }

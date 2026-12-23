@@ -1,0 +1,23 @@
+{
+  "name": "@flawly/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@flawly/core": "0.1.0",
+    "@flawly/demo-shop": "0.1.0",
+    "@fontsource-variable/schibsted-grotesk": "5.3.1",
+    "@fontsource-variable/spline-sans-mono": "5.3.1",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "^19.2.0",
+    "esbuild": "0.28.2"
+  }
+}

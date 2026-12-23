@@ -253,6 +253,14 @@ export class VisitorPage {
     return done(changed ? "changed" : "no_change", changed ? "The page changed" : "Nothing visible changed on the page");
   }
 
+  /** Brings a control into view and says where it is, before anything is done with it. */
+  async pointAt(ref: string | null): Promise<{ target: Target | null; box: Box | null }> {
+    const target = ref ? describeRef(this.#outline, ref) : null;
+    if (!target) return { target: null, box: null };
+    await this.#page.locator(`aria-ref=${ref}`).scrollIntoViewIfNeeded({ timeout: 1_000 }).catch(() => {});
+    return { target: { ...target, name: this.#options.secrets.redact(target.name) }, box: await this.#boxOf(ref) };
+  }
+
   async #boxOf(ref: string | null | undefined): Promise<Box | null> {
     const size = this.#page.viewportSize();
     if (!ref || !size) return null;
@@ -327,5 +335,10 @@ export class VisitorPage {
 
 const isDestructivePath = (url: URL) => /\/(delete|destroy|remove-account|unsubscribe)\b/i.test(url.pathname);
 
-const shortError = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).replace(/\u001b\[\d+m/g, "").split("\nCall log")[0]!.trim().slice(0, 400);
+/** Playwright's own message, or the plain reason when something lies on top of the control. */
+export function shortError(error: unknown): string {
+  const text = (error instanceof Error ? error.message : String(error)).replace(/\u001b\[\d+m/g, "");
+  const cover = /- (<.+) intercepts pointer events/.exec(text)?.[1];
+  if (cover) return `Another element covers this control, so it can't be pressed: ${cover}`.slice(0, 400);
+  return text.split("\nCall log")[0]!.trim().slice(0, 400);
+}

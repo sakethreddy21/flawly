@@ -3,7 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./product": "./src/config/product.ts",
+    "./summary": "./src/judge/summary.ts"
+  },
   "dependencies": {
     "@anthropic-ai/sdk": "1.25.0",
     "@fontsource-variable/schibsted-grotesk": "5.3.1",

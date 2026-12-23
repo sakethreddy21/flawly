@@ -11,7 +11,7 @@ export interface Brain {
 }
 
 export interface VisitorTask {
-  flow: Pick<Flow, "name" | "steps" | "successCondition">;
+  flow: Pick<Flow, "id" | "name" | "steps" | "successCondition">;
   device: DeviceName;
   testMode: boolean;
   secretNames: string[];
@@ -35,7 +35,7 @@ export type Decision =
   | { type: "finish"; reached: boolean; summary: string };
 
 export interface Evidence {
-  flow: Pick<Flow, "name" | "steps" | "successCondition">;
+  flow: Pick<Flow, "id" | "name" | "steps" | "successCondition">;
   device: DeviceName;
   /** What was done and what the page did, without the visitor's reasoning. */
   actions: string[];

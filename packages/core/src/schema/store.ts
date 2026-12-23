@@ -37,11 +37,36 @@ export class Store {
     writeJson(join(this.runDir(run.id), "run.json"), run);
   }
 
-  latestRunId(): string | null {
+  readRun(runId: string): Run | null {
+    const path = join(this.runDir(runId), "run.json");
+    if (!existsSync(path)) return null;
+    const parsed = Run.safeParse(JSON.parse(readFileSync(path, "utf8")));
+    if (!parsed.success) throw new Error(`${path} is not a valid run file: ${parsed.error.message}`);
+    return parsed.data;
+  }
+
+  /** Every site that has been mapped. */
+  listApps(): FlowsFile[] {
+    const dir = join(this.root, "apps");
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name, "flows.json");
+      if (!existsSync(path)) return [];
+      const parsed = FlowsFile.safeParse(JSON.parse(readFileSync(path, "utf8")));
+      if (!parsed.success) throw new Error(`${path} is not a valid flows file: ${parsed.error.message}`);
+      return [parsed.data];
+    });
+  }
+
+  /** Ids of finished runs, oldest first. */
+  listRunIds(): string[] {
     const dir = join(this.root, "runs");
-    if (!existsSync(dir)) return null;
-    const finished = readdirSync(dir).filter((id) => existsSync(join(dir, id, "run.json")));
-    return finished.sort().at(-1) ?? null;
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir).filter((id) => existsSync(join(dir, id, "run.json"))).sort();
+  }
+
+  latestRunId(): string | null {
+    return this.listRunIds().at(-1) ?? null;
   }
 }
 

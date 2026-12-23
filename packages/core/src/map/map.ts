@@ -10,8 +10,20 @@ const MAX_PAGES = 15;
 const MAX_PRESSES = 5;
 const MAX_OUTLINE = 4_000;
 
+/** One page the crawler has just opened. */
+export interface PageSeen {
+  path: string;
+  title: string;
+  screenshot: Buffer;
+}
+
 /** Explores one site in a real browser: follows its links and presses only safe controls. */
-export async function crawl(startUrl: string, onPage: (path: string) => void = () => {}): Promise<SiteMap> {
+export async function crawl(
+  startUrl: string,
+  onPage: (path: string) => void = () => {},
+  /** Gets a picture whenever a page is read. Without it, no pictures are taken. */
+  onSeen?: (page: PageSeen) => void,
+): Promise<SiteMap> {
   const start = new URL(startUrl);
   const browser = await launchBrowser();
   try {
@@ -53,6 +65,7 @@ export async function crawl(startUrl: string, onPage: (path: string) => void = (
       if (!view) return;
       const entry = { path, title: view.title, outline: withoutRefs(view.outline).slice(0, MAX_OUTLINE), tried: pages.get(path)?.tried ?? [] };
       if (!pages.has(path)) onPage(path);
+      if (onSeen) onSeen({ path, title: view.title, screenshot: await page.screenshot() });
       pages.set(path, entry);
       await collectLinks();
       if (!press) return;

@@ -127,6 +127,8 @@ export const Run = z.object({
   mode: z.enum(["all_flows", "selected_flows"]),
   model: z.string(),
   claudeAccess: z.enum(["api", "plan"]),
+  /** "scripted" means prepared decisions for the sample shop, so the results say nothing about Claude. Older runs have no value. */
+  ai: z.enum(["claude", "scripted"]).optional(),
   /** At API prices. With "plan" access nothing is charged per request. */
   estimatedCostUsd: z.number(),
   actualCostUsd: z.number(),
