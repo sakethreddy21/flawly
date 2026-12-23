@@ -11,6 +11,7 @@ const DEVICES: DeviceName[] = ["desktop", "mobile"];
 export function AppScreen({ id }: { id: string }) {
   const { api, go } = useShell();
   const { data: app, error, reload } = useLoad(() => api.app(id), id);
+  const [picked, setAi] = useState<Ai | null>(null);
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -19,7 +20,9 @@ export function AppScreen({ id }: { id: string }) {
 
   const active = app.allFlows.filter((flow) => !flow.deletedAt);
   const deleted = app.allFlows.filter((flow) => flow.deletedAt);
-  const chosen = active.filter((flow) => !skipped.has(flow.id));
+  const ai = picked ?? (app.sample ? "scripted" : "claude");
+  const testable = (flow: AppFlow) => ai === "claude" || flow.prepared;
+  const chosen = active.filter((flow) => testable(flow) && !skipped.has(flow.id));
 
   /** Does something on the server and shows the result, or says why it failed. */
   const change = async (work: () => Promise<void>) => {
@@ -62,7 +65,8 @@ export function AppScreen({ id }: { id: string }) {
                     key={flow.id}
                     flow={flow}
                     origin={app.origin}
-                    chosen={!skipped.has(flow.id)}
+                    testable={testable(flow)}
+                    chosen={chosen.includes(flow)}
                     onToggle={() => toggle(flow.id)}
                     onChange={(edit) => change(() => api.updateFlow(app.id, flow.id, edit))}
                   />
@@ -90,13 +94,16 @@ export function AppScreen({ id }: { id: string }) {
           <aside>
             <RunPanel
               app={app}
+              ai={ai}
+              onAi={setAi}
               chosen={chosen}
-              onStart={async (devices, ai, replay) => {
+              onStart={async (devices, replay) => {
                 setProblem(null);
                 try {
                   const { runId } = await api.startRun({ appId: app.id, flowIds: chosen.map((flow) => flow.id), devices, ai, replay });
                   go({ screen: "run", id: runId });
                 } catch (cause) {
+                  await reload();
                   setProblem(messageOf(cause));
                 }
               }}
@@ -123,9 +130,10 @@ export function AppScreen({ id }: { id: string }) {
   );
 }
 
-type FlowEdit = { name?: string; startUrl?: string; steps?: string[]; successCondition?: string; deleted?: boolean };
+type FlowEdit = { name?: string; startUrl?: string; steps?: string[]; successCondition?: string; deleted?: boolean; original?: true };
 
-function FlowRow({ flow, origin, chosen, onToggle, onChange }: { flow: AppFlow; origin: string; chosen: boolean; onToggle: () => void; onChange: (edit: FlowEdit) => Promise<void> }) {
+function FlowRow({ flow, origin, testable, chosen, onToggle, onChange }: { flow: AppFlow; origin: string; testable: boolean; chosen: boolean; onToggle: () => void; onChange: (edit: FlowEdit) => Promise<void> }) {
+  const { recorded } = useShell().api;
   const [editing, setEditing] = useState(false);
   if (editing) {
     return (
@@ -145,7 +153,7 @@ function FlowRow({ flow, origin, chosen, onToggle, onChange }: { flow: AppFlow; 
   const tested = DEVICES.filter((device) => flow.latest[device]);
   return (
     <li className="flow-row">
-      <input type="checkbox" id={`flow-${flow.id}`} checked={chosen} onChange={onToggle} />
+      <input type="checkbox" id={`flow-${flow.id}`} checked={chosen} disabled={!testable} onChange={onToggle} />
       <div className="what">
         <label htmlFor={`flow-${flow.id}`}>{flow.name}</label>
         <ol>
@@ -154,6 +162,14 @@ function FlowRow({ flow, origin, chosen, onToggle, onChange }: { flow: AppFlow; 
           ))}
         </ol>
         <p className="soft">Works when {flow.successCondition}</p>
+        {!testable && (
+          <p className="edited">
+            You changed this flow. The scripted demo AI only knows the original, so {recorded ? "this demo can’t test it" : "testing it needs Claude"}.{" "}
+            <button type="button" className="link" onClick={() => void onChange({ original: true })}>
+              Put the original back
+            </button>
+          </p>
+        )}
         <p className="row-actions">
           <button type="button" className="link" onClick={() => setEditing(true)} aria-label={`Edit ${flow.name}`}>
             Edit
@@ -216,10 +232,9 @@ function FlowForm({ flow, origin, onSave, onCancel }: { flow: AppFlow; origin: s
   );
 }
 
-function RunPanel({ app, chosen, onStart }: { app: AppDetail; chosen: AppFlow[]; onStart: (devices: DeviceName[], ai: Ai, replay: boolean) => Promise<void> }) {
+function RunPanel({ app, ai, onAi, chosen, onStart }: { app: AppDetail; ai: Ai; onAi: (ai: Ai) => void; chosen: AppFlow[]; onStart: (devices: DeviceName[], replay: boolean) => Promise<void> }) {
   const { api } = useShell();
   const [devices, setDevices] = useState<DeviceName[]>(DEVICES);
-  const [ai, setAi] = useState<Ai>(app.sample ? "scripted" : "claude");
   const [fromScratch, setFromScratch] = useState(false);
   const [claude, setClaude] = useState<ClaudeAccess | null>(null);
   const [busy, setBusy] = useState(false);
@@ -258,14 +273,14 @@ function RunPanel({ app, chosen, onStart }: { app: AppDetail; chosen: AppFlow[];
           <legend>Who decides what to press</legend>
           <div className="choices stacked">
             <label>
-              <input type="radio" name="ai" checked={ai === "scripted"} onChange={() => setAi("scripted")} />
+              <input type="radio" name="ai" checked={ai === "scripted"} onChange={() => onAi("scripted")} />
               <span>
                 Scripted demo AI
                 <small>Prepared for this shop. Free, and the same every time.</small>
               </span>
             </label>
             <label>
-              <input type="radio" name="ai" checked={ai === "claude"} onChange={() => setAi("claude")} />
+              <input type="radio" name="ai" checked={ai === "claude"} onChange={() => onAi("claude")} />
               <span>
                 Claude
                 <small>{claude ? (claude.available ? `Uses ${claude.label}.` : claude.reason) : "Decides by itself, from what is on the page."}</small>
@@ -304,13 +319,18 @@ function RunPanel({ app, chosen, onStart }: { app: AppDetail; chosen: AppFlow[];
       ) : (
         <p className="hint">Failures cost extra, because each is tried twice. The run stops at {dollars(app.costLimit)}.</p>
       )}
+      {app.job && (
+        <p className="going-on" role="status">
+          {app.job.kind === "map" ? "This app is being explored" : "A run is going on"} right now. <Link to={{ screen: app.job.kind, id: app.job.id }}>Watch it</Link>
+        </p>
+      )}
       <button
         type="button"
         className="button big"
-        disabled={busy || !checks.length || !claudeReady}
+        disabled={busy || !!app.job || !checks.length || !claudeReady}
         onClick={async () => {
           setBusy(true);
-          await onStart(devices, ai, !fromScratch);
+          await onStart(devices, !fromScratch);
           setBusy(false);
         }}
       >

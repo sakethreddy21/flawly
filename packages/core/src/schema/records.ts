@@ -129,6 +129,8 @@ export const Run = z.object({
   claudeAccess: z.enum(["api", "plan"]),
   /** "scripted" means prepared decisions for the sample shop, so the results say nothing about Claude. Older runs have no value. */
   ai: z.enum(["claude", "scripted"]).optional(),
+  /** A person stopped the run before all checks were done. */
+  stopped: z.boolean().optional(),
   /** At API prices. With "plan" access nothing is charged per request. */
   estimatedCostUsd: z.number(),
   actualCostUsd: z.number(),

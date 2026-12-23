@@ -77,7 +77,8 @@ test("stops a run, and keeps other jobs out while it goes on", { timeout: 40_000
   studio.stop(runId);
   await follow(runId);
   const view = studio.run(runId);
-  expect(view.state === "done" && view.run.results[0]).toMatchObject({ status: "error" });
+  expect(view.state === "done" && view.run).toMatchObject({ stopped: true, results: [{ status: "error" }] });
+  expect(studio.app(appId).lastRun).toBeNull();
   studio.resetDemo();
   expect(studio.overview().apps[0]).toMatchObject({ mapped: false, lastRun: null });
 });
@@ -95,8 +96,23 @@ test("edits, deletes and restores a flow, and forgets saved steps when the goal 
   expect(studio.app(appId).flows).toBe(3);
   await expect(studio.startRun({ appId, flowIds: ["read-about-a-tea"], devices: ["desktop"], ai: "scripted", replay: true })).rejects.toThrow(/at least one flow/);
   studio.updateFlow(appId, flow().id, { deleted: false });
+  // The demo AI must not invent a result for a goal it was not prepared for.
+  expect(flow().prepared).toBe(false);
+  await expect(studio.startRun({ appId, flowIds: ["read-about-a-tea"], devices: ["desktop"], ai: "scripted", replay: true })).rejects.toThrow(/original flows/);
+  studio.updateFlow(appId, flow().id, { original: true });
+  expect(flow()).toMatchObject({ prepared: true, name: "Read about a tea" });
+  studio.updateFlow(appId, flow().id, { deleted: true });
+  studio.updateFlow(appId, flow().id, { deleted: false });
   expect(studio.app(appId).flows).toBe(4);
   expect(() => studio.updateFlow(appId, flow().id, { startUrl: "https://example.com/" })).toThrow(/must be on/);
+});
+
+test("a goal that is edited during a run is not proven by that run", { timeout: 40_000 }, async () => {
+  const { appId } = await mapShop();
+  const { runId } = await studio.startRun({ appId, flowIds: ["read-about-a-tea"], devices: ["desktop"], ai: "scripted", replay: true });
+  studio.updateFlow(appId, "read-about-a-tea", { successCondition: "something else" });
+  await follow(runId);
+  expect(studio.app(appId).allFlows.find((flow) => flow.id === "read-about-a-tea")).toMatchObject({ saved: [], status: "unproven" });
 });
 
 test("refuses sites without permission, bad addresses and files outside a run", () => {
@@ -108,10 +124,10 @@ test("refuses sites without permission, bad addresses and files outside a run", 
 });
 
 test("only the app's own pages may use the server", () => {
-  const request = (method: string, headers: Record<string, string>) => new Request("http://localhost:4190/api/runs", { method, headers });
-  expect(() => checkCaller(request("GET", { host: "localhost:4190" }))).not.toThrow();
-  expect(() => checkCaller(request("GET", { host: "evil.example:4190" }))).toThrow();
-  expect(() => checkCaller(request("POST", { host: "localhost:4190", origin: "http://localhost:4190" }))).not.toThrow();
-  expect(() => checkCaller(request("POST", { host: "localhost:4190", origin: "https://evil.example" }))).toThrow();
-  expect(() => checkCaller(request("POST", { host: "localhost:4190" }))).toThrow();
+  const request = (method: string, headers: Record<string, string>) => new Request("http://localhost:4100/api/runs", { method, headers });
+  expect(() => checkCaller(request("GET", { host: "localhost:4100" }))).not.toThrow();
+  expect(() => checkCaller(request("GET", { host: "evil.example:4100" }))).toThrow();
+  expect(() => checkCaller(request("POST", { host: "localhost:4100", origin: "http://localhost:4100" }))).not.toThrow();
+  expect(() => checkCaller(request("POST", { host: "localhost:4100", origin: "https://evil.example" }))).toThrow();
+  expect(() => checkCaller(request("POST", { host: "localhost:4100" }))).toThrow();
 });

@@ -55,5 +55,5 @@ export function checkCaller(request: Request) {
   if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) throw refuse();
   if (request.method === "GET") return;
   const origin = request.headers.get("origin");
-  if (!origin || new URL(origin).host !== host) throw refuse();
+  if (!origin || !URL.canParse(origin) || new URL(origin).host !== host) throw refuse();
 }

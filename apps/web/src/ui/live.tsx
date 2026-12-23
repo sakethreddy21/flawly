@@ -4,7 +4,7 @@ import type { RunEvent } from "@flawly/core";
 import type { JobEvent, Timed } from "../lib/api.ts";
 import { applyRunEvent, bestCheck, checkKey, DEVICE, play, type LiveCheck, type LiveRun, type LiveStep } from "../lib/live.ts";
 import { messageOf, useShell } from "./context.tsx";
-import { Badge, describe, Ring, share, WhoDecides } from "./parts.tsx";
+import { Badge, describe, Ring, ScriptedTag, share, WhoDecides } from "./parts.tsx";
 
 /** Follows a run: one check large with its reasoning, and all of them small below. */
 export function LiveRunView({ runId, saved, onEnd }: { runId: string; saved?: Timed<JobEvent>[]; onEnd: (error: string | null) => void }) {
@@ -39,15 +39,18 @@ export function LiveRunView({ runId, saved, onEnd }: { runId: string; saved?: Ti
   const shown = checks.find((check) => checkKey(check) === (picked ?? auto)) ?? checks[0];
   const nameOf = (check: LiveCheck) => run?.flows.find((flow) => flow.id === check.flowId)?.name ?? check.flowId;
   const done = checks.filter((check) => check.phase === "done").length;
+  const retried = checks.filter((check) => check.phase !== "done" && check.attempt > 1).length;
   const broken = checks.filter((check) => check.result?.status === "blocked").length;
 
   return (
     <section className="stage-band">
       <div className="live-head">
         <div>
+          {run && <ScriptedTag ai={run.ai} />}
           <h1>{saved ? "Watching the run again" : run ? "Testing now" : "Starting the browser"}</h1>
           <p role="status">
-            {done} of {checks.length} checks finished{broken > 0 && `, ${broken} broken so far`}
+            {done} of {checks.length} checks finished{broken > 0 && `, ${broken} broken`}
+            {retried > 0 && `, ${retried} failed once and being checked again`}
           </p>
         </div>
         {saved ? (
@@ -82,7 +85,7 @@ export function LiveRunView({ runId, saved, onEnd }: { runId: string; saved?: Ti
               <span className={`thumb ${check.device}`}>{check.picture && <img src={api.fileUrl(runId, check.picture)} alt="" />}</span>
               <span className="name">{nameOf(check)}</span>
               <span className="state">
-                {DEVICE[check.device]} {check.result ? <Badge result={check.result} /> : <span>{check.phase === "waiting" ? "Waiting" : check.phase === "judging" ? "Judging" : check.attempt > 1 ? "Trying again" : "Running"}</span>}
+                {DEVICE[check.device]} {check.result ? <Badge result={check.result} /> : <span>{check.phase === "waiting" ? "Waiting" : check.phase === "judging" ? "Judging" : check.attempt > 1 ? <b className="again">Failed once, checking again</b> : "Running"}</span>}
               </span>
             </button>
           </li>
@@ -108,7 +111,7 @@ function Screen({ runId, check }: { runId: string; check: LiveCheck }) {
       <div className="screen">
         {picture && <img src={api.fileUrl(runId, picture)} alt={`The page as the visitor sees it on a ${DEVICE[device].toLowerCase()}`} />}
         {trouble && <Ring box={box} />}
-        {picture && check.phase === "running" && (
+        {picture && check.phase === "running" && !check.held && (
           <svg className="pointer" viewBox="0 0 24 24" aria-hidden="true" style={{ left: share(last.current.x), top: share(last.current.y) }}>
             <path d="M4 2 20 12.5 12.6 13.8 16.4 21.4 13 23 9.3 15.4 4 20.5Z" fill="#ffd21f" stroke="#14171c" strokeWidth="1.6" strokeLinejoin="round" />
           </svg>
@@ -129,14 +132,14 @@ function Thoughts({ check, name }: { check: LiveCheck; name: string }) {
         <h2>{name}</h2>
         <p>
           {DEVICE[check.device]}
-          {check.attempt > 1 && ". It failed once, so it is tried again from the start"}
+          {check.held ? ". Failed. Trying once more, to be sure" : check.attempt > 1 && ". Second try, because the first one failed"}
         </p>
       </header>
       <ol ref={list}>
         {check.steps.map((step, index) => (
           <Thought key={`${check.attempt}-${index}`} step={step} />
         ))}
-        {check.phase === "running" && check.steps.at(-1)?.done && <li className="thinking">Looking at the page…</li>}
+        {check.phase === "running" && !check.held && check.steps.at(-1)?.done && <li className="thinking">Looking at the page…</li>}
         {check.phase === "judging" && <li className="thinking">Checking if the goal was reached…</li>}
         {check.result && (
           <li className="outcome">

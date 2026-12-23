@@ -5,7 +5,7 @@ import type { Issue, Result, Run, Session, Step } from "@flawly/core";
 import type { RunView } from "../lib/api.ts";
 import { DEVICE } from "../lib/live.ts";
 import { Link, useShell } from "./context.tsx";
-import { Badge, CopyButton, describe, dollars, isTrouble, plural, Ring, When, WhoDecides } from "./parts.tsx";
+import { Badge, CopyButton, describe, dollars, isTrouble, plural, Ring, ScriptedTag, When, WhoDecides } from "./parts.tsx";
 
 const OUTCOME = { changed: "", no_change: "Nothing visible changed", failed: "Failed", refused: "Refused by safety rules" } as const;
 
@@ -18,13 +18,14 @@ export function Report({ view, onWatch }: { view: Extract<RunView, { state: "don
   const flowName = (id: string) => run.flows.find((flow) => flow.id === id)?.name ?? id;
   const passed = run.results.filter((result) => result.status === "pass").length;
   const seconds = Math.round((Date.parse(run.finishedAt) - Date.parse(run.createdAt)) / 1000);
-  const changes = previous ? compare(previous, run) : null;
+  const changes = previous && !run.stopped ? compare(previous, run) : null;
   const show = (session: Session, position: number) => setOpen({ session, position });
 
   return (
     <main className="report">
       <div className="verdict">
         <div>
+          {run.ai === "scripted" && <ScriptedTag ai="scripted" />}
           <h1>{headline(run)}</h1>
           <p>
             {passed} of {run.results.length} checks passed in {plural(seconds, "second")}, <When at={run.createdAt} />.{" "}
@@ -166,6 +167,12 @@ function IssueCard({ issue, flow, run, onOpen }: { issue: Issue; flow: string; r
 
 function Strip({ result, sessions, runId, onOpen }: { result: Result; sessions: Session[]; runId: string; onOpen: (session: Session, position: number) => void }) {
   const last = sessions.at(-1);
+  const film = useRef<HTMLDivElement>(null);
+  const [cut, setCut] = useState(false);
+  // The end shows what matters: the flaw, or the page that proves success.
+  useEffect(() => {
+    if (film.current) film.current.scrollLeft = film.current.scrollWidth;
+  }, []);
   return (
     <div className="strip">
       <div>
@@ -182,7 +189,7 @@ function Strip({ result, sessions, runId, onOpen }: { result: Result; sessions: 
           </p>
         )}
       </div>
-      <div className="film">
+      <div ref={film} className={`film ${result.device}${cut ? " cut" : ""}`} onScroll={(event) => setCut(event.currentTarget.scrollLeft > 4)}>
         {last?.steps
           .filter((step) => step.screenshotPath)
           .map((step) => (
@@ -202,8 +209,13 @@ function Player({ open: { session, position }, flow, runId, onMove, onClose }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const current = useRef<HTMLButtonElement>(null);
   const [video, setVideo] = useState(false);
-  useEffect(() => dialog.current?.showModal(), []);
-  useEffect(() => current.current?.scrollIntoView({ block: "nearest" }), [position]);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  useEffect(() => {
+    // Braces matter: newer browsers return a promise here, and React would take it for a cleanup.
+    current.current?.scrollIntoView({ block: "nearest" });
+  }, [position]);
 
   const { steps } = session;
   const step = steps[position - 1];
@@ -238,7 +250,7 @@ function Player({ open: { session, position }, flow, runId, onMove, onClose }: {
             Next
           </button>
           <span className="count">
-            Step {position} of {steps.length}
+            {video ? "The whole attempt" : `Step ${position} of ${steps.length}`}
           </span>
           {session.videoPath && (
             <button type="button" onClick={() => setVideo(!video)}>
@@ -266,7 +278,7 @@ function Player({ open: { session, position }, flow, runId, onMove, onClose }: {
                 type="button"
                 ref={item.position === position ? current : null}
                 className={isTrouble(item) ? "trouble" : ""}
-                aria-current={item.position === position ? "step" : undefined}
+                aria-current={item.position === position && !video ? "step" : undefined}
                 onClick={() => move(item.position)}
               >
                 <span className="no">{item.position}</span>

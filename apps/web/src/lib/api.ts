@@ -64,6 +64,8 @@ export interface AppFlow extends Omit<Flow, "replaySteps"> {
   latest: Partial<Record<DeviceName, Result & { runId: string }>>;
   /** What one new check on this flow would cost with Claude, in dollars at API prices. */
   claudeCost: number;
+  /** The scripted demo AI has decisions for exactly these steps and this goal. */
+  prepared: boolean;
 }
 
 export interface AppDetail extends AppSummary {
@@ -71,6 +73,8 @@ export interface AppDetail extends AppSummary {
   runs: RunSummary[];
   bugs: Bugs | null;
   costLimit: number;
+  /** The map or run that is going on now, if it is for this app. */
+  job: { id: string; kind: "map" | "run" } | null;
 }
 
 export interface RunRequest {
@@ -85,7 +89,7 @@ export type RunView =
   | { state: "running"; appId: string; appName: string }
   | { state: "done"; appId: string; appName: string; run: Run; previous: Run | null; canWatch: boolean };
 
-export type FlowChange = Partial<Pick<Flow, "name" | "startUrl" | "steps" | "successCondition">> & { deleted?: boolean };
+export type FlowChange = Partial<Pick<Flow, "name" | "startUrl" | "steps" | "successCondition">> & { deleted?: boolean; original?: true };
 
 export type ClaudeAccess = { available: true; how: "plan" | "api"; label: string } | { available: false; reason: string };
 

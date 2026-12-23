@@ -21,7 +21,8 @@ export function collectIssues(outcomes: { sessions: Session[]; result: Result }[
 }
 
 /** One sentence that says how the app is doing. */
-export function headline(run: Pick<Run, "flows" | "results">): string {
+export function headline(run: Pick<Run, "flows" | "results" | "stopped">): string {
+  if (run.stopped) return "This run was stopped";
   const flowsWith = (test: (result: Result) => boolean) => new Set(run.results.filter(test).map((r) => r.flowId)).size;
   const total = run.flows.length;
   const broken = flowsWith((r) => r.status === "blocked" && r.stoppedBy === "app");

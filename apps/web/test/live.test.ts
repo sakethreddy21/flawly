@@ -28,7 +28,10 @@ test("a failed step keeps its circle, and a second attempt starts clean", () => 
   const failed = playAll(start, aim, { type: "step", ...check, step: step({ problems: ["Request failed"] }) });
   expect(failed.checks[0]!.box).not.toBeNull();
   const again = applyRunEvent(failed, { type: "attempt", attempt: 2, ...check })!;
-  expect(again.checks[0]).toMatchObject({ attempt: 2, steps: [], box: null });
+  // The failure stays on screen until the second attempt has something to show.
+  expect(again.checks[0]).toMatchObject({ attempt: 2, held: true, box: { x: 0 }, steps: [{}] });
+  const opened = applyRunEvent(again, { type: "step", ...check, step: step({ action: "goto" }) })!;
+  expect(opened.checks[0]).toMatchObject({ held: false, box: null, steps: [{ action: "goto" }] });
 });
 
 test("the screen stays on a running check and moves on when it is done", () => {
@@ -36,6 +39,8 @@ test("the screen stays on a running check and moves on when it is done", () => {
   const both = playAll(start, { type: "attempt", attempt: 1, ...check }, { type: "attempt", attempt: 1, ...phone }, aim);
   expect(bestCheck(both.checks, null)).toBe("buy/desktop");
   expect(bestCheck(both.checks, "buy/mobile")).toBe("buy/mobile");
+  const retry = applyRunEvent(both, { type: "attempt", attempt: 2, ...check })!;
+  expect(bestCheck(retry.checks, "buy/desktop")).toBe("buy/mobile");
   const done = applyRunEvent(both, { type: "result", result: { ...check, status: "pass", stoppedBy: null, summary: "" } })!;
   expect(bestCheck(done.checks, "buy/desktop")).toBe("buy/mobile");
 });

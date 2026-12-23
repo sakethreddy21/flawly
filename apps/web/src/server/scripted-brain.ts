@@ -1,4 +1,4 @@
-import type { Brain, FlowDraft, VisitorTask } from "@flawly/core";
+import { BrainError, type Brain, type Flow, type FlowDraft, type VisitorTask } from "@flawly/core";
 
 /**
  * Prepared decisions for the sample shop, so the demo costs nothing and always
@@ -88,10 +88,21 @@ export const FLOWS: ScriptedFlow[] = [
   },
 ];
 
-const find = (flow: Pick<VisitorTask["flow"], "id" | "name">) => {
-  const scripted = FLOWS.find((candidate) => candidate.id === flow.id);
-  if (!scripted) throw new Error(`The scripted demo AI has no prepared decisions for "${flow.name}". Use Claude for this flow.`);
-  return scripted;
+/** The prepared flow, but only while its steps and goal are the prepared ones. Anything else would be a made-up result. */
+export function preparedFor(flow: Pick<Flow, "id" | "steps" | "successCondition"> & { startUrl?: string }): ScriptedFlow | null {
+  const known = FLOWS.find((candidate) => candidate.id === flow.id);
+  const same =
+    known &&
+    known.successCondition === flow.successCondition &&
+    known.steps.join("\n") === flow.steps.join("\n") &&
+    (!flow.startUrl || new URL(flow.startUrl).pathname + new URL(flow.startUrl).search === known.startPath);
+  return same ? known : null;
+}
+
+const find = (flow: VisitorTask["flow"]) => {
+  const prepared = preparedFor(flow);
+  if (!prepared) throw new BrainError(`The scripted demo AI has no prepared decisions for this version of "${flow.name}". Use Claude to test it.`);
+  return prepared;
 };
 
 /** `pace` is how long a decision takes, in milliseconds, so that people can follow along. */

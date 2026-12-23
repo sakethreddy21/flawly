@@ -89,7 +89,7 @@ function AppCard({ app, busy, onMap }: { app: AppSummary; busy: boolean; onMap: 
       <div className="text">
         <h3>{app.mapped ? <Link to={{ screen: "app", id: app.id }}>{app.name}</Link> : app.name}</h3>
         <p className="soft">
-          {app.sample ? "Sample tea shop with two hidden bugs" : app.origin}
+          {app.sample ? "Sample tea shop with two hidden bugs. A scripted demo AI tests it" : app.origin}
           {app.mapped && `, ${plural(app.flows, "flow")}`}
         </p>
         {lastRun ? (
@@ -116,12 +116,15 @@ function AppCard({ app, busy, onMap }: { app: AppSummary; busy: boolean; onMap: 
   );
 }
 
+/** Kept while the app is open, so that a typing mistake can be corrected after it failed. */
+let lastAddress = "";
+
 function AddressForm({ sampleOrigin, busy, onMap }: { sampleOrigin: string; busy: boolean; onMap: (url: string, ai: "scripted" | "claude", permission: boolean) => void }) {
   const { api } = useShell();
-  const [url, setUrl] = useState("");
+  const [url, setUrl] = useState(lastAddress);
   const [permission, setPermission] = useState(false);
   const [claude, setClaude] = useState<ClaudeAccess | "checking" | null>(null);
-  const own = url.trim() !== "" && url.trim().replace(/\/$/, "") !== sampleOrigin;
+  const own = url.trim() !== "" && url.trim().replace(/^http:\/\/|\/$/g, "").replace("127.0.0.1", "localhost") !== sampleOrigin.replace("http://", "");
 
   // Only your own app needs Claude, so the sign-in is checked when you start typing an address.
   useEffect(() => {
@@ -133,7 +136,9 @@ function AddressForm({ sampleOrigin, busy, onMap }: { sampleOrigin: string; busy
   const ready = !own || (permission && typeof claude === "object" && claude?.available);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (ready) onMap(url.trim() || sampleOrigin, own ? "claude" : "scripted", own ? permission : true);
+    if (!ready) return;
+    lastAddress = own ? url.trim() : "";
+    onMap(url.trim() || sampleOrigin, own ? "claude" : "scripted", own ? permission : true);
   };
   return (
     <form className="address" onSubmit={submit}>

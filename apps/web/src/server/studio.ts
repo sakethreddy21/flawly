@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import {
   Budget,
@@ -8,6 +9,7 @@ import {
   crawl,
   estimateRunCost,
   findFlows,
+  goalOf,
   headline,
   loadSettings,
   mergeFlows,
@@ -22,7 +24,7 @@ import {
 } from "@flawly/core";
 import { startShop } from "@flawly/demo-shop";
 import type { Ai, AppDetail, AppSummary, Bugs, ClaudeAccess, FlowChange, JobEvent, Overview, RunRequest, RunSummary, RunView, Timed } from "../lib/api.ts";
-import { scriptedBrain } from "./scripted-brain.ts";
+import { FLOWS, preparedFor, scriptedBrain } from "./scripted-brain.ts";
 
 /** A mistake in the request. The message is meant for the person at the screen. */
 export class UserError extends Error {
@@ -66,6 +68,8 @@ export class Studio {
   readonly #jobs = new Map<string, Job>();
 
   static async open(options: StudioOptions): Promise<Studio> {
+    // The same settings as the command line, such as where to find Claude Code.
+    if (existsSync(join(options.home, ".env"))) process.loadEnvFile(join(options.home, ".env"));
     const shop = await startShop({ mode: "working", port: options.shopPort });
     return new Studio(options, shop);
   }
@@ -101,9 +105,11 @@ export class Studio {
   app(id: string): AppDetail {
     const file = this.#file(id);
     const settings = this.#settings();
+    const job = this.#activeJob();
     const runs = this.#runs().filter((run) => run.origin === file.app.origin);
     const latest = (flowId: string, device: "desktop" | "mobile") => {
       for (const run of runs) {
+        if (run.stopped) continue;
         const result = run.results.find((candidate) => candidate.flowId === flowId && candidate.device === device);
         if (result) return { ...result, runId: run.id };
       }
@@ -117,12 +123,14 @@ export class Studio {
           ...flow,
           saved: Object.keys(replaySteps) as ("desktop" | "mobile")[],
           latest: { ...(desktop && { desktop }), ...(mobile && { mobile }) },
+          prepared: !!preparedFor(flow),
           claudeCost: estimateRunCost(settings.model, [{ replaySteps }], ["desktop"], false),
         };
       }),
       runs: runs.map(summarizeRun),
       bugs: file.app.origin === this.#shop.url ? this.#bugs : null,
       costLimit: settings.maxCostUsd,
+      job: job?.appId === id ? { id: job.id, kind: job.kind } : null,
     };
   }
 
@@ -131,7 +139,7 @@ export class Studio {
     if (job && !job.ended) return { state: "running", appId: job.appId, appName: job.name };
     const run = this.#store.readRun(checkedId(id));
     if (!run) throw new UserError("This run does not exist, or it was cut off before it finished.", 404);
-    const previous = this.#runs().find((other) => other.origin === run.origin && other.createdAt < run.createdAt) ?? null;
+    const previous = this.#runs().find((other) => other.origin === run.origin && other.createdAt < run.createdAt && !other.stopped) ?? null;
     return { state: "done", appId: appId(run.origin), appName: this.#nameOf(run.origin), run, previous, canWatch: existsSync(this.#eventsPath(id)) };
   }
 
@@ -143,7 +151,7 @@ export class Studio {
 
   watch(jobId: string, listener: { event: (event: Timed<JobEvent>) => void; end: (error: string | null) => void }): () => void {
     const job = this.#jobs.get(jobId);
-    if (!job) throw new UserError("Nothing is running under this address any more.", 404);
+    if (!job) throw new UserError("This is over, and the app was restarted since.", 404);
     for (const event of job.events) listener.event(event);
     if (job.ended) {
       listener.end(job.ended.error);
@@ -164,7 +172,7 @@ export class Studio {
   // ---- What the screens change ----
 
   startMap({ url, ai, permission }: { url: string; ai: Ai; permission: boolean }): { jobId: string } {
-    const start = webAddress(url);
+    const start = webAddress(url, this.#shop.url);
     const sample = start.origin === this.#shop.url;
     if (!sample && !permission) throw new UserError("Please confirm that you own this app or have permission to test it.");
     this.#checkAi(ai, sample);
@@ -201,6 +209,9 @@ export class Studio {
     this.#checkAi(ai, file.app.origin === this.#shop.url);
     const flows = file.flows.filter((flow) => !flow.deletedAt && flowIds.includes(flow.id));
     if (!flows.length) throw new UserError("Choose at least one flow.");
+    if (ai === "scripted" && !flows.every(preparedFor)) {
+      throw new UserError("The scripted demo AI only knows the original flows. Put the changed flows back, leave them out, or use Claude.");
+    }
     if (!devices.length) throw new UserError("Choose at least one device.");
     const active = file.flows.filter((flow) => !flow.deletedAt);
 
@@ -248,18 +259,21 @@ export class Studio {
     const file = this.#file(id);
     const flow = file.flows.find((candidate) => candidate.id === flowId);
     if (!flow) throw new UserError("This flow does not exist.", 404);
-    const { deleted, startUrl, ...text } = change;
+    const { deleted, original, startUrl, ...text } = change;
+    const goal = goalOf(flow);
+    const prepared = original && FLOWS.find((candidate) => candidate.id === flowId);
+    if (prepared) {
+      const { name, steps, successCondition, startPath } = prepared;
+      Object.assign(flow, { name, steps, successCondition, startUrl: new URL(startPath, file.app.origin).href });
+    }
     if (startUrl !== undefined) {
       const url = URL.canParse(startUrl, file.app.origin) ? new URL(startUrl, file.app.origin) : null;
       if (url?.origin !== file.app.origin) throw new UserError(`The start address must be on ${file.app.origin}.`);
-      // Saved steps belong to the old start page.
-      if (url.href !== flow.startUrl) Object.assign(flow, { startUrl: url.href, replaySteps: {}, status: "unproven" });
+      flow.startUrl = url.href;
     }
-    // Steps or a goal that changed can't be proven by an old recording.
-    const goalChanged =
-      (text.steps && text.steps.join("\n") !== flow.steps.join("\n")) || (text.successCondition !== undefined && text.successCondition !== flow.successCondition);
-    if (goalChanged) Object.assign(flow, { replaySteps: {}, status: "unproven" });
     Object.assign(flow, text);
+    // A new start, step or goal can't be proven by an old recording.
+    if (goalOf(flow) !== goal) Object.assign(flow, { replaySteps: {}, status: "unproven" });
     if (deleted !== undefined) flow.deletedAt = deleted ? new Date().toISOString() : null;
     this.#store.writeFlows(file);
   }
@@ -281,7 +295,11 @@ export class Studio {
   }
 
   async claude(): Promise<ClaudeAccess> {
-    if (this.#settings().claudeAccess === "api") return { available: true, how: "api", label: "Claude API, billed per request" };
+    if (this.#settings().claudeAccess === "api") {
+      const signedIn = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || existsSync(join(homedir(), ".config/anthropic/credentials"));
+      if (signedIn) return { available: true, how: "api", label: "the Claude API, billed per request" };
+      return { available: false, reason: "Claude is not set up yet. The README explains both ways: your own Claude plan, or an API key." };
+    }
     try {
       const plan = await checkPlanAccess(process.env.CLAUDE_COMMAND || "claude");
       return { available: true, how: "plan", label: `your Claude ${plan} plan` };
@@ -319,7 +337,8 @@ export class Studio {
   #begin(id: string, kind: Job["kind"], app: string, name: string): Job {
     const active = this.#activeJob();
     if (active) throw new UserError(`${active.name} is still being ${active.kind === "map" ? "mapped" : "tested"}. Wait for it to finish or stop it first.`, 409);
-    this.#jobs.clear();
+    // Finished jobs stay for a while, so that the browser's Back button still shows them.
+    for (const old of [...this.#jobs.keys()].slice(0, -10)) this.#jobs.delete(old);
     const job: Job = { id, kind, appId: app, name, startedAt: Date.now(), events: [], controller: new AbortController(), listeners: new Set(), ended: null };
     this.#jobs.set(id, job);
     return job;
@@ -363,7 +382,7 @@ export class Studio {
 
   #summary({ app, flows }: FlowsFile, runs: Run[]): AppSummary {
     const id = appId(app.origin);
-    const last = runs.find((run) => run.origin === app.origin);
+    const last = runs.find((run) => run.origin === app.origin && !run.stopped);
     const picture = join(this.#store.root, "apps", id, "pages", "01.jpg");
     return {
       id,
@@ -405,10 +424,12 @@ function checkedId(id: string): string {
   return id;
 }
 
-function webAddress(text: string): URL {
+/** Reads an address as people type it. The sample shop is also found under this computer's number. */
+function webAddress(text: string, sample: string): URL {
   const typed = text.trim();
   const full = /^[a-z]+:\/\//i.test(typed) ? typed : `${/^(localhost|127\.|\[::1\])/.test(typed) ? "http" : "https"}://${typed}`;
   const url = URL.canParse(full) ? new URL(full) : null;
   if (!typed || !url || !/^https?:$/.test(url.protocol)) throw new UserError("Please enter a web address, such as https://example.com.");
+  if (url.origin.replace("127.0.0.1", "localhost") === sample) url.hostname = "localhost";
   return url;
 }

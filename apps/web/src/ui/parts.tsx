@@ -68,11 +68,13 @@ export const describe = (step: Pick<Step | LiveStep, "action" | "target">) =>
 
 export const isTrouble = (step: Pick<Step, "problems" | "outcome">) => step.problems.length > 0 || step.outcome === "failed" || step.outcome === "refused";
 
+export const ScriptedTag = ({ ai }: { ai: Ai }) => (ai === "scripted" ? <span className="tag">Scripted demo AI</span> : null);
+
 /** Says in plain words who made the decisions, because a scripted run says nothing about Claude. */
 export const WhoDecides = ({ ai }: { ai: Ai }) =>
   ai === "scripted" ? (
     <p className="honest">
-      <b>Scripted demo AI.</b> The decisions and explanations were prepared for this sample shop. The browser, the clicks and the errors are real.
+      <b>Scripted demo AI.</b> It is not Claude: the decisions and explanations were prepared for this sample shop. The browser, the clicks and the errors are real.
     </p>
   ) : null;
 
@@ -83,12 +85,12 @@ export const ErrorNote = ({ children }: { children: ReactNode }) => (
 );
 
 /** For whole-screen problems, with a way out. */
-export const Trouble = ({ message }: { message: string }) => (
+export const Trouble = ({ message, back = "Back to all apps" }: { message: string; back?: string }) => (
   <main className="trouble-page">
     <h1>That didn’t work</h1>
     <p>{message}</p>
     <Link to={{ screen: "home" }} className="button">
-      Back to all apps
+      {back}
     </Link>
   </main>
 );

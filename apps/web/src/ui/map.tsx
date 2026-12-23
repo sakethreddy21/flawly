@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { MapEvent } from "../lib/api.ts";
 import { applyMapEvent, type LiveMap } from "../lib/live.ts";
 import { Link, messageOf, useShell } from "./context.tsx";
-import { Page, plural, Trouble, WhoDecides } from "./parts.tsx";
+import { Page, plural, ScriptedTag, Trouble, WhoDecides } from "./parts.tsx";
 
 /** Shows a site being explored, page by page, and then the flows that were found. */
 export function MapScreen({ id }: { id: string }) {
@@ -24,7 +24,7 @@ export function MapScreen({ id }: { id: string }) {
     }
   }, [api, id]);
 
-  if (end?.error) return <Page><Trouble message={end.error} /></Page>;
+  if (end?.error) return <Page><Trouble message={end.error} back="Change the address" /></Page>;
   const shown = map?.pages[map.at];
   const origin = map ? new URL(map.origin).host : "";
   return (
@@ -32,6 +32,7 @@ export function MapScreen({ id }: { id: string }) {
       <section className="stage-band">
         <div className="live-head">
           <div>
+            {map && <ScriptedTag ai={map.ai} />}
             <h1>{map?.flows ? `Found ${plural(map.flows.length, "flow")} in ${map.name}` : map ? `Exploring ${map.name}` : "Starting the browser"}</h1>
             <p role="status">
               {map?.flows

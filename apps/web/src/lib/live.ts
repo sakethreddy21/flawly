@@ -14,6 +14,8 @@ export interface LiveStep {
 export interface LiveCheck extends CheckRef {
   phase: "waiting" | "running" | "judging" | "done";
   attempt: number;
+  /** The failed first attempt is still on screen, until the second one has something to show. */
+  held: boolean;
   steps: LiveStep[];
   /** The newest picture, and where the visitor points on it. */
   picture: string | null;
@@ -33,7 +35,7 @@ export interface LiveRun {
 /** Adds one event to what the screen shows. Returns the same object when nothing changed. */
 export function applyRunEvent(state: LiveRun | null, event: RunEvent): LiveRun | null {
   if (event.type === "run") {
-    const checks = event.checks.map((check): LiveCheck => ({ ...check, phase: "waiting", attempt: 1, steps: [], picture: null, box: null, pageUrl: "", result: null }));
+    const checks = event.checks.map((check): LiveCheck => ({ ...check, phase: "waiting", attempt: 1, held: false, steps: [], picture: null, box: null, pageUrl: "", result: null }));
     return { runId: event.runId, origin: event.origin, ai: event.ai, flows: event.flows, checks };
   }
   if (!state) return state;
@@ -41,10 +43,11 @@ export function applyRunEvent(state: LiveRun | null, event: RunEvent): LiveRun |
   return { ...state, checks: state.checks.map((check) => (check.flowId === flowId && check.device === device ? applyToCheck(check, event) : check)) };
 }
 
-function applyToCheck(check: LiveCheck, event: Exclude<RunEvent, { type: "run" }>): LiveCheck {
+function applyToCheck(before: LiveCheck, event: Exclude<RunEvent, { type: "run" }>): LiveCheck {
+  const check = before.held && (event.type === "aim" || event.type === "step") ? { ...before, held: false, steps: [], box: null } : before;
   switch (event.type) {
     case "attempt":
-      return { ...check, phase: "running", attempt: event.attempt, steps: [], box: null };
+      return { ...check, phase: "running", attempt: event.attempt, held: event.attempt > 1 };
     case "aim": {
       const { action, target, value, reasoning, source } = event;
       return { ...check, picture: event.screenshotPath ?? check.picture, box: event.box, steps: [...check.steps, { action, target, value, reasoning, source, done: null }] };
@@ -116,13 +119,14 @@ export function play(events: Timed<JobEvent>[], on: { event: (event: Timed<JobEv
   return () => clearTimeout(timer);
 }
 
-/** The check worth looking at: one that is running, or else the last one that finished. */
+/** The check worth looking at. A second attempt repeats what people have just seen, so a first one goes before it. */
 export function bestCheck(checks: LiveCheck[], current: string | null): string | null {
   const now = checks.find((check) => checkKey(check) === current);
-  if (now && (now.phase === "running" || now.phase === "judging")) return current;
-  // The longest running check has the most to show.
   const running = checks.filter((check) => check.phase === "running" || check.phase === "judging");
-  const next = running.toSorted((a, b) => b.steps.length - a.steps.length)[0];
+  const first = running.filter((check) => check.attempt === 1);
+  if (now && (first.includes(now) || (running.includes(now) && !first.length))) return current;
+  // The longest running check has the most to show.
+  const next = (first.length ? first : running).toSorted((a, b) => b.steps.length - a.steps.length)[0];
   return next ? checkKey(next) : (current ?? (checks[0] ? checkKey(checks[0]) : null));
 }
 

@@ -33,11 +33,13 @@ interface State {
   flows: Pick<AppFlow, "id" | "name" | "startUrl" | "steps" | "successCondition" | "deletedAt" | "saved">[];
   bugs: Bugs;
   runs: RunPlan[];
+  /** What is playing now. After a reload it counts as finished, so nothing is lost. */
+  playing: "map" | RunPlan | null;
 }
 
 const APP_ID = "fern-and-kettle";
 const LANES = 3;
-const KEY = "recorded-demo-1";
+const KEY = "recorded-demo-2";
 
 /** Which switch in the sample shop breaks which check. */
 const bugOf = (flowId: string, device: DeviceName): keyof Bugs | null =>
@@ -49,10 +51,11 @@ export function recordedApi(recording: Recording): Api {
     mapped: false,
     bugs: { checkout: true, phoneSearch: true },
     runs: [],
+    playing: null,
     flows: recording.flows.map(({ id, name, startUrl, steps, successCondition }) => ({ id, name, startUrl, steps, successCondition, deletedAt: null, saved: [] })),
   });
   let state = load() ?? fresh();
-  const live = new Map<string, { events: Timed<JobEvent>[]; startedAt: number; onDone: (() => void) | null }>();
+  const live = new Map<string, { events: Timed<JobEvent>[]; startedAt: number; done: boolean }>();
   let stopLive: (() => void) | null = null;
 
   function load(): State | null {
@@ -69,6 +72,26 @@ export function recordedApi(recording: Recording): Api {
       // Without storage the demo still works until the page is reloaded.
     }
   };
+
+  /** Files what was playing: the flows are found, or the run has its report. */
+  function settle() {
+    const { playing } = state;
+    state.playing = null;
+    if (playing === "map") state.mapped = true;
+    else if (playing) {
+      state.runs.push(playing);
+      for (const check of playing.checks) {
+        const flow = state.flows.find((candidate) => candidate.id === check.flowId);
+        const sameGoal = flow && isPrepared(flow);
+        if (sameGoal && partOf(check).result.status === "pass" && !flow.saved.includes(check.device)) flow.saved.push(check.device);
+      }
+    }
+    save();
+  }
+  function isPrepared(flow: State["flows"][number]): boolean {
+    const original = recording.flows.find((candidate) => candidate.id === flow.id)!;
+    return [flow.startUrl, flow.successCondition, ...flow.steps].join("\n") === [original.startUrl, original.successCondition, ...original.steps].join("\n");
+  }
 
   const partOf = ({ flowId, device, variant }: RunPlan["checks"][number]): CheckRecording => {
     const variants = recording.checks[`${flowId}/${device}`];
@@ -143,32 +166,49 @@ export function recordedApi(recording: Recording): Api {
     lastRun: state.runs.length ? summary(state.runs.at(-1)!) : null,
     bugs: state.bugs,
     costLimit: recording.costLimit,
+    job: [...live].flatMap(([id, job]) => (job.done ? [] : [{ id, kind: job.events[0]?.type === "map" ? ("map" as const) : ("run" as const) }]))[0] ?? null,
     runs: newestFirst().map(summary),
     allFlows: state.flows.map((flow) => {
       const latest: AppFlow["latest"] = {};
       for (const plan of state.runs) {
         for (const check of plan.checks) if (check.flowId === flow.id) latest[check.device] = { ...partOf(check).result, runId: plan.id };
       }
-      return { ...recording.flows.find((original) => original.id === flow.id)!, ...flow, latest, status: flow.saved.length ? "proven" : "unproven" };
+      return { ...recording.flows.find((original) => original.id === flow.id)!, ...flow, latest, prepared: isPrepared(flow), status: flow.saved.length ? "proven" : "unproven" };
     }),
   });
 
-  const begin = (id: string, events: Timed<JobEvent>[], onDone: () => void) => {
-    live.clear();
-    live.set(id, { events, startedAt: performance.now(), onDone });
+  const begin = (id: string, events: Timed<JobEvent>[], playing: "map" | RunPlan) => {
+    // Starting something new while a run plays files that run first.
+    for (const job of live.values()) job.done = true;
+    settle();
+    live.set(id, { events, startedAt: performance.now(), done: false });
+    state.playing = playing;
+    save();
+  };
+  const mapEvents = (): Timed<JobEvent>[] => {
+    const flows = state.flows.filter((flow) => !flow.deletedAt);
+    return recording.mapEvents.map((event) => (event.type === "map" ? { ...event, appId: APP_ID } : event.type === "flows" ? { ...event, flows } : event));
   };
   const finish = (id: string) => {
     const job = live.get(id);
-    job?.onDone?.();
-    if (job) job.onDone = null;
-    save();
+    if (!job || job.done) return;
+    job.done = true;
+    settle();
   };
 
+  /** A run also ends when nobody watches it. */
+  const sweep = () => {
+    for (const [id, job] of live) if (performance.now() - job.startedAt > (job.events.at(-1)?.at ?? 0) + 500) finish(id);
+  };
+
+  // Whatever was playing before a reload is over now.
+  settle();
   return {
     recorded: true,
     fileUrl: (_runId, path) => path,
     overview: async () => {
-      const [id, job] = [...live].find(([, candidate]) => candidate.onDone) ?? [];
+      sweep();
+      const [id, job] = [...live].find(([, candidate]) => !candidate.done) ?? [];
       return {
         apps: [app()],
         sample: { appId: APP_ID, origin: recording.origin, bugs: state.bugs },
@@ -176,6 +216,7 @@ export function recordedApi(recording: Recording): Api {
       };
     },
     app: async (id) => {
+      sweep();
       if (id !== APP_ID || !state.mapped) throw new Error("This app has not been explored yet.");
       return app();
     },
@@ -183,8 +224,7 @@ export function recordedApi(recording: Recording): Api {
 
     startMap: async () => {
       const jobId = `map-${Date.now()}`;
-      const flows = state.flows.filter((flow) => !flow.deletedAt);
-      begin(jobId, recording.mapEvents.map((event) => (event.type === "map" ? { ...event, appId: APP_ID } : event.type === "flows" ? { ...event, flows } : event)), () => (state.mapped = true));
+      begin(jobId, mapEvents(), "map");
       return { jobId };
     },
 
@@ -201,20 +241,18 @@ export function recordedApi(recording: Recording): Api {
           }),
         ),
       };
-      begin(plan.id, timeline(plan), () => {
-        state.runs.push(plan);
-        for (const check of plan.checks) {
-          const flow = state.flows.find((candidate) => candidate.id === check.flowId);
-          if (flow && partOf(check).result.status === "pass" && !flow.saved.includes(check.device)) flow.saved.push(check.device);
-        }
-      });
+      begin(plan.id, timeline(plan), plan);
       return { runId: plan.id };
     },
 
     watch(jobId, on) {
       const job = live.get(jobId);
       if (!job) {
-        on.end("Nothing is running under this address any more.");
+        // After a reload: show the end of the exploration again.
+        if (state.mapped && jobId.startsWith("map-")) {
+          for (const event of mapEvents()) on.event(event);
+          on.end(null);
+        } else on.end("This is not in this browser tab any more.");
         return () => {};
       }
       // A second look at a running job starts where the job is now.
@@ -222,6 +260,8 @@ export function recordedApi(recording: Recording): Api {
       stopLive = () => {
         stop();
         live.delete(jobId);
+        state.playing = null;
+        save();
         on.end("You stopped it. In a recorded demo, a stopped run leaves no report.");
       };
       const stop = play(
@@ -245,7 +285,7 @@ export function recordedApi(recording: Recording): Api {
 
     run: async (id) => {
       const job = live.get(id);
-      if (job?.onDone) return { state: "running", appId: APP_ID, appName: recording.name };
+      if (job && !job.done) return { state: "running", appId: APP_ID, appName: recording.name };
       const index = state.runs.findIndex((plan) => plan.id === id);
       const plan = state.runs[index];
       if (!plan) throw new Error("This run is not in this browser tab any more. Start a new one.");
@@ -258,10 +298,14 @@ export function recordedApi(recording: Recording): Api {
       return timeline(plan);
     },
 
-    updateFlow: async (_appId, flowId, { deleted, ...text }) => {
+    updateFlow: async (_appId, flowId, { deleted, original, ...text }) => {
       const flow = state.flows.find((candidate) => candidate.id === flowId);
       if (!flow) return;
+      const first = recording.flows.find((candidate) => candidate.id === flowId);
+      if (original && first) Object.assign(flow, { name: first.name, startUrl: first.startUrl, steps: first.steps, successCondition: first.successCondition });
+      if (text.startUrl) text.startUrl = new URL(text.startUrl, recording.origin).href;
       Object.assign(flow, text);
+      if (!isPrepared(flow)) flow.saved = [];
       if (deleted !== undefined) flow.deletedAt = deleted ? new Date().toISOString() : null;
       save();
     },

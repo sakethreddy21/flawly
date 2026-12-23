@@ -99,6 +99,7 @@ export async function runFlows(input: RunInput): Promise<Run> {
     model: settings.model,
     claudeAccess: settings.claudeAccess,
     ai: input.ai ?? "claude",
+    ...(input.signal?.aborted && { stopped: true }),
     estimatedCostUsd: input.estimatedCostUsd,
     actualCostUsd: input.budget.spent,
     createdAt: createdAt.toISOString(),
@@ -109,7 +110,7 @@ export async function runFlows(input: RunInput): Promise<Run> {
     issues: collectIssues(ordered),
   };
   store.writeRun(run);
-  saveRecordings(store, file.app.origin, recordings);
+  saveRecordings(store, file.app.origin, input.flows, recordings);
   return run;
 }
 
@@ -132,13 +133,17 @@ export function exitCode(run: Pick<Run, "results">): 0 | 1 | 2 {
   return 0;
 }
 
-/** Reads the file again first, so edits made during the run are kept. */
-function saveRecordings(store: Store, origin: string, recordings: { flowId: string; device: DeviceName; recording: Recording }[]) {
+/** What a flow must do. Its name does not matter. */
+export const goalOf = (flow: Pick<Flow, "startUrl" | "steps" | "successCondition">) => JSON.stringify([flow.startUrl, flow.steps, flow.successCondition]);
+
+/** Reads the file again first, so edits made during the run are kept. A flow whose goal was edited meanwhile is not proven by this run. */
+function saveRecordings(store: Store, origin: string, tested: Flow[], recordings: { flowId: string; device: DeviceName; recording: Recording }[]) {
   const file = recordings.length ? store.readFlows(origin) : null;
   if (!file) return;
   for (const { flowId, device, recording } of recordings) {
     const flow = file.flows.find((candidate) => candidate.id === flowId);
-    if (!flow) continue;
+    const then = tested.find((candidate) => candidate.id === flowId);
+    if (!flow || !then || goalOf(flow) !== goalOf(then)) continue;
     flow.replaySteps[device] = recording;
     flow.status = "proven";
   }

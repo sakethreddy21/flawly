@@ -9,7 +9,7 @@ import { chromium } from "playwright";
 
 const web = resolve(import.meta.dirname, "..");
 const root = resolve(web, "../..");
-const { values } = parseArgs({ options: { port: { type: "string", default: "4190" }, "shop-port": { type: "string", default: "4180" }, "no-open": { type: "boolean" }, dev: { type: "boolean" } } });
+const { values } = parseArgs({ options: { port: { type: "string", default: "4100" }, "shop-port": { type: "string", default: "4180" }, "no-open": { type: "boolean" }, dev: { type: "boolean" } } });
 const next = join(dirname(createRequire(join(web, "package.json")).resolve("next/package.json")), "dist/bin/next");
 
 const free = (port: number) =>

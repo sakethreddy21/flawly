@@ -335,10 +335,19 @@ export class VisitorPage {
 
 const isDestructivePath = (url: URL) => /\/(delete|destroy|remove-account|unsubscribe)\b/i.test(url.pathname);
 
+const NETWORK: Record<string, string> = {
+  ERR_CONNECTION_REFUSED: "Nothing answered at this address. Is the app running?",
+  ERR_NAME_NOT_RESOLVED: "There is no site with this name. Is the address spelled correctly?",
+  ERR_CONNECTION_TIMED_OUT: "The site took too long to answer.",
+  ERR_INTERNET_DISCONNECTED: "This computer is not connected to the internet.",
+};
+
 /** Playwright's own message, or the plain reason when something lies on top of the control. */
 export function shortError(error: unknown): string {
   const text = (error instanceof Error ? error.message : String(error)).replace(/\u001b\[\d+m/g, "");
   const cover = /- (<.+) intercepts pointer events/.exec(text)?.[1];
   if (cover) return `Another element covers this control, so it can't be pressed: ${cover}`.slice(0, 400);
+  const network = /net::(ERR_\w+)/.exec(text)?.[1];
+  if (network && NETWORK[network]) return NETWORK[network];
   return text.split("\nCall log")[0]!.trim().slice(0, 400);
 }
