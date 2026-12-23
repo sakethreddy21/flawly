@@ -3,5 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": "./src/server.ts"
+  "exports": "./src/server.ts",
+  "dependencies": {
+    "@fontsource-variable/figtree": "5.3.1",
+    "@fontsource/young-serif": "5.3.1"
+  }
 }

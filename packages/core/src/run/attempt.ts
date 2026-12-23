@@ -66,6 +66,7 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
         outcome: result.outcome,
         message: result.message,
         problems: result.problems,
+        box: result.box,
         screenshotPath: saved ? relative(runDir, join(dir, name)) : null,
         createdAt: new Date().toISOString(),
       });
