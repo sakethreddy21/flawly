@@ -4,11 +4,11 @@ import type { VisitorTask } from "../src/ai/brain.ts";
 import { ClaudeBrain } from "../src/ai/claude.ts";
 import { pageContent } from "../src/ai/prompts.ts";
 import { Budget, costOf, estimateRunCost } from "../src/ai/cost.ts";
-import { describeRef, findTarget, parseSnapshot, pathShape } from "../src/browser/snapshot.ts";
+import { describeRef, findTarget, outlineChanges, pagePrint, parseSnapshot, pathShape, readBoxes, shorten } from "../src/browser/snapshot.ts";
 import { parseSettings } from "../src/config/settings.ts";
 import { headline, renderReport } from "../src/report/report.ts";
 import { collectIssues, exitCode, summarize } from "../src/run/run.ts";
-import { isRiskyLink, mayPressWhileMapping, whyRisky, type ControlFacts } from "../src/safety/rules.ts";
+import { isRiskyLink, mayPressWhileMapping, sameSite, whyRisky, type ControlFacts } from "../src/safety/rules.ts";
 import { Secrets } from "../src/safety/secrets.ts";
 import type { Flow, Run, Session } from "../src/schema/records.ts";
 import { mergeFlows } from "../src/schema/store.ts";
@@ -17,10 +17,13 @@ const control = (facts: Partial<ControlFacts>): ControlFacts => ({
   role: "button", name: "", submits: false, submitLabel: "", paymentForm: false, ...facts,
 });
 
-test.each(["Place order", "Pay now", "Buy it now", "Delete account", "Cancel subscription", "Jetzt kaufen", "Konto löschen", "Remove user", "Send message"])(
+test.each(["Place order", "Pay now", "Buy it now", "Delete account", "Cancel subscription", "Jetzt kaufen", "Konto löschen", "Remove user", "Send message",
+  "Order now", "Order", "Complete checkout", "Upgrade to Pro", "Start subscription", "Add to cart and pay now", "Remove item from inventory", "Reset database",
+  "Clear all", "Post comment", "Bestellung aufgeben", "Abo abschließen"])(
   "%s needs test mode", (name) => expect(whyRisky(control({ name }))).toBeTruthy(),
 );
-test.each(["Add to cart", "Search", "Go to checkout", "Remove from cart", "Sign in", "Next", "Bestellübersicht"])(
+test.each(["Add to cart", "Search", "Go to checkout", "Remove from cart", "Sign in", "Next", "Bestellübersicht",
+  "Order history", "Sort order", "Remove item", "Clear all filters", "Blog post", "In den Warenkorb"])(
   "%s is allowed", (name) => expect(whyRisky(control({ name, submits: true, submitLabel: name }))).toBeNull(),
 );
 test("a harmless label does not hide a payment form", () => {
@@ -61,6 +64,37 @@ test("controls are found again by role, name and position", () => {
   expect(pathShape("http://a.test/orders/4f2a?x=1")).toBe("/orders/*");
 });
 
+test("a page print ignores order numbers and dates, but not prices or amounts", () => {
+  const page = (id: string, date: string, price: string) => pagePrint(`- heading "Order ${id}" [ref=e1]\n- text: Ordered on ${date}, total ${price}, 2 items`);
+  expect(page("4f2a91", "2026-12-23", "€12.40")).toBe(page("b81c07", "2027-01-02", "€12.40"));
+  expect(page("10234567", "Dec 23, 2026", "€12.40")).toBe(page("10234999", "Jan 2, 2027", "€12.40"));
+  expect(page("4f2a91", "2026-12-23", "€12.40")).not.toBe(page("4f2a91", "2026-12-23", "€0.00"));
+});
+
+test("the judge gets the lines that changed", () => {
+  const before = '- cell "1" [ref=e1]\n- text: Total €12.40';
+  expect(outlineChanges(before, '- cell "2" [ref=e7]\n- text: Total €24.80')).toEqual(['gone: cell "1"', "gone: text: Total €12.40", 'new: cell "2"', "new: text: Total €24.80"]);
+  expect(outlineChanges(before, before)).toEqual([]);
+});
+
+test("a long page keeps what is on screen", () => {
+  const lines = Array.from({ length: 300 }, (_, i) => `- link "Menu ${i}" [ref=e${i}] [box=0,${i * 30 + 100},80,20]`);
+  const { outline, onScreen } = readBoxes([...lines, '- link "Go to checkout" [ref=e999] [box=0,20,80,20]'].join("\n"), 800);
+  expect(outline).not.toContain("[box");
+  const short = shorten(outline, onScreen, 2_000);
+  expect(short.length).toBeLessThan(2_300);
+  expect(short).toContain("Go to checkout");
+  expect(short).toContain("left out here");
+  expect(shorten("short", new Set(), 100)).toBe("short");
+});
+
+test("other addresses of the same site are recognized", () => {
+  expect(sameSite("https://api.shop.com/x", "https://www.shop.com")).toBe(true);
+  expect(sameSite("https://api.shop.co.uk/x", "https://shop.co.uk")).toBe(true);
+  expect(sameSite("https://other.co.uk", "https://shop.co.uk")).toBe(false);
+  expect(sameSite("https://stats.example.net", "https://shop.com")).toBe(false);
+});
+
 test("settings have safe defaults and reject typos", () => {
   expect(parseSettings({})).toMatchObject({ maxSteps: 24, maxCostUsd: 5, testModeOrigins: [] });
   expect(() => parseSettings({ maxCost: 1 })).toThrow("maxCost");
@@ -72,7 +106,7 @@ test("the budget stops at its limit", () => {
   budget.check();
   budget.add("claude-opus-5-6", { input_tokens: 250_000, output_tokens: 0 });
   expect(() => budget.check()).toThrow("cost limit");
-  expect(estimateRunCost("claude-opus-5-6", [{ replaySteps: {} }], ["desktop", "mobile"], true)).toBeGreaterThan(0);
+  expect(estimateRunCost("claude-opus-5-6", [flow("Buy")], ["desktop", "mobile"], true)).toBeGreaterThan(0);
 });
 
 const flow = (name: string, extra: Partial<Flow> = {}): Flow => ({
@@ -85,6 +119,8 @@ test("mapping again keeps edited and deleted flows", () => {
   const second = mergeFlows(first, "http://a.test", [flow("buy!"), flow("Search")]);
   expect(second.flows.map((f) => [f.name, f.deletedAt])).toEqual([["Buy", "2026-01-02"], ["Search", null]]);
   expect(second.app.id).toBe(first.app.id);
+  const renamed = mergeFlows(null, "http://a.test", [flow("Purchase", { id: "buy" })]);
+  expect(mergeFlows(renamed, "http://a.test", [flow("Buy")]).flows.map((f) => f.id)).toEqual(["buy", "buy-2"]);
 });
 
 const diagnosis = { title: "Order <b>fails</b>", explanation: "Because", severity: "critical", evidence: ["500"], fixPrompt: "Fix" } as const;
@@ -98,6 +134,7 @@ test("a failure that passes on retry is flaky, and issues are grouped by flow", 
   const flaky = [session("blocked"), session("pass")];
   expect(summarize("buy", "desktop", flaky).status).toBe("flaky");
   expect(summarize("buy", "desktop", [session("blocked"), session("blocked")]).status).toBe("blocked");
+  expect(summarize("buy", "desktop", [session("blocked", { summary: "No order" }), session("error")], "limit")).toMatchObject({ status: "error", summary: expect.stringContaining("No order") });
   expect(summarize("buy", "desktop", [], "limit")).toMatchObject({ status: "error", summary: "limit" });
   const issues = collectIssues((["desktop", "mobile"] as const).map((device) => {
     const sessions = [session("blocked", { device })];
@@ -110,7 +147,8 @@ test("a failure that passes on retry is flaky, and issues are grouped by flow", 
 test("exit codes", () => {
   const result = (status: "pass" | "flaky" | "blocked" | "error", stoppedBy: "app" | "safety" | null = null) =>
     ({ flowId: "f", device: "desktop", status, stoppedBy, summary: "" }) as const;
-  expect(exitCode({ results: [result("pass"), result("flaky")] })).toBe(0);
+  expect(exitCode({ results: [result("pass")] })).toBe(0);
+  expect(exitCode({ results: [result("pass"), result("flaky")] })).toBe(1);
   expect(exitCode({ results: [result("error"), result("blocked", "app")] })).toBe(2);
   expect(exitCode({ results: [result("blocked", "safety")] })).toBe(1);
 });

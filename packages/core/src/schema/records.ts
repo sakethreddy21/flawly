@@ -18,11 +18,15 @@ export const ReplayStep = z.object({
   value: z.string().nullable(),
   /** Whether the page changed when this step was recorded. */
   changed: z.boolean(),
+  /** A short print of what the page showed after this step. */
+  print: z.string().optional(),
 });
 export type ReplayStep = z.infer<typeof ReplayStep>;
 
 /** What a proven flow does on one device, and how its last page looked. */
 export const Recording = z.object({
+  /** What the flow had to do when this was recorded. After an edit, the recording no longer counts. */
+  goal: z.string().optional(),
   steps: z.array(ReplayStep),
   finalPath: z.string(),
   finalHeading: z.string(),
@@ -68,6 +72,9 @@ export const Step = z.object({
   outcome: z.enum(["changed", "no_change", "failed", "refused"]),
   message: z.string(),
   problems: z.array(z.string()),
+  /** What appeared and disappeared on the page. */
+  changes: z.array(z.string()).optional(),
+  print: z.string().optional(),
   screenshotPath: z.string().nullable(),
   /** The control that was used, if it is still on the page after the step. */
   box: Box.nullable().optional(),

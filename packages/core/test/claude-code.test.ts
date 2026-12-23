@@ -65,6 +65,9 @@ test("stops before paid extra usage", async () => {
   const fake = fakeCommand([{ type: "rate_limit_event", rate_limit_info: { status: "allowed", isUsingOverage: true } }, answer(click)]);
   const visitor = new ClaudeCodeBrain(parseSettings({}), new Budget(5), fake.path).startVisitor(task);
   await expect(visitor.next({ report: "Open", page: "Shop" })).rejects.toMatchObject({ fatal: true, message: expect.stringContaining("extra usage") });
+  // Other checks that share this connection must not ask again.
+  writeFileSync(fake.path, "#!/bin/sh\nexit 1");
+  await expect(visitor.next({ report: "Open", page: "Shop" })).rejects.toThrow("extra usage");
   expect(planLimit({ status: "allowed_warning", utilization: 0.8 })).toBeNull();
   expect(planLimit({ status: "allowed_warning", utilization: 0.98 })).toContain("almost");
   const windows = (weekly: number) => ({ five_hour: { utilization: 0.7 }, seven_day: { utilization: weekly } });
