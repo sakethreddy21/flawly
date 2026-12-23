@@ -37,7 +37,7 @@ a.badge{text-decoration:none}a.badge:hover{text-decoration:underline}
 .where{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;color:var(--soft);font-size:15px}.severity{background:var(--bad);color:var(--panel);font-weight:700;border-radius:6px;padding:2px 10px;text-transform:capitalize}.medium .severity,.low .severity{background:var(--warn)}
 .issue h2{font-size:31px;line-height:1.12;letter-spacing:-.022em;font-weight:750;margin:16px 0 12px;text-wrap:balance}.issue h3{font-size:15px;font-weight:700;margin:24px 0 8px}
 .evidence li,.problem{font:13.5px/1.55 var(--mono);overflow-wrap:anywhere}.evidence li{background:var(--code);border-radius:8px;padding:10px 14px;margin-bottom:6px}
-.prompt pre{margin:0;font:13.5px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--code);border-radius:8px;padding:14px}
+.prompt pre{margin:0;font:13.5px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--code);border-radius:8px;padding:14px;max-height:290px;overflow:auto}
 .copy{margin-top:12px;border:0;background:var(--mark);color:#14171c;font-weight:700;border-radius:10px;padding:12px 22px}.copy:hover{background:#ffdd55}
 .shot{background:var(--film);color:var(--film-ink);display:grid;align-content:start;justify-items:center;gap:16px;padding:34px;border:0;text-align:left;font:inherit;min-width:0}
 .shot .frame{max-height:560px}.shot .caption{color:var(--film-soft);font-size:15px}.shot .caption b{color:var(--film-ink)}

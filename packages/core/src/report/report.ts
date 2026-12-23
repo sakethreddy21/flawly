@@ -93,7 +93,7 @@ function renderIssue(issue: Issue, flow: string, run: Run): string {
   return `<article class="issue ${issue.severity}${step ? "" : " plain"}"><div class="text"><p class="where"><span class="severity">${issue.severity}</span> ${esc(flow)} on ${issue.devices.map((d) => DEVICE[d].toLowerCase()).join(" and ")}${issue.flaky ? " (flaky)" : ""}</p>
 <h2>${esc(issue.title)}</h2><p>${esc(issue.explanation)}</p>
 ${issue.evidence.length ? `<h3>Evidence</h3><ul class="evidence">${issue.evidence.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>` : ""}
-<div class="prompt"><h3>Fix prompt for your coding tool</h3><pre>${esc(issue.fixPrompt)}</pre><button type="button" class="copy" data-copy>Copy fix prompt</button></div></div>
+<div class="prompt"><h3>Fix prompt for your coding tool</h3><pre tabindex="0">${esc(issue.fixPrompt)}</pre><button type="button" class="copy" data-copy>Copy fix prompt</button></div></div>
 ${step ? `<button type="button" class="shot" data-player="${esc(playerId(session!))}" data-step="${step.position}">${frame(step, `Page after step ${step.position}`, false)}<span class="caption"><b>Step ${step.position}: ${describe(step)}</b><br>${OUTCOME[step.outcome] || "The page changed"}. Open the full run.</span></button>` : ""}</article>`;
 }
 
