@@ -316,7 +316,9 @@ function RunPanel({ app, ai, onAi, chosen, onStart }: { app: AppDetail; ai: Ai; 
         </div>
       </dl>
       {ai === "scripted" ? (
-        <p className="hint">With Claude, this would cost about {dollars(cost)} at API prices.</p>
+        <p className="hint">
+          {cost > 0 ? `With Claude, we estimate about ${dollars(cost)} at API prices. Failures cost extra, because each is tried twice.` : "With Claude, steps repeated without AI cost nothing. Failures do cost, because the AI looks into them."}
+        </p>
       ) : (
         <p className="hint">Failures cost extra, because each is tried twice. The run stops at {dollars(app.costLimit)}.</p>
       )}
