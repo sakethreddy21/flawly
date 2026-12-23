@@ -4,9 +4,9 @@ import { join, relative } from "node:path";
 import type { Browser } from "playwright";
 import { BrainError, type Brain, type Decision, type Judgement } from "../ai/brain.ts";
 import { VisitorPage, type ActionResult, type PageView } from "../browser/browser.ts";
-import { findTarget, mainHeading, pathShape, textShape } from "../browser/snapshot.ts";
+import { findTarget, mainHeading, pathShape, textShape, withoutRefs } from "../browser/snapshot.ts";
 import type { Settings } from "../config/settings.ts";
-import { replayClearlyPassed } from "../judge/rules.ts";
+import { goalOf, replayClearlyPassed, savedSteps } from "../judge/rules.ts";
 import type { RunEvent } from "../schema/events.ts";
 import type { DeviceName, Flow, Recording, ReplayStep, Session, Step } from "../schema/records.ts";
 import type { Secrets } from "../safety/secrets.ts";
@@ -63,6 +63,8 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
       device,
       testMode,
       secrets,
+      // Letters and digits, so page prints treat it like an order number.
+      unique: `t${Math.random().toString().slice(2, 10)}`,
       videoDir: dir,
     }));
 
@@ -77,7 +79,7 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
         ...check,
         action: step.action,
         target,
-        value: step.value,
+        value: step.value && secrets.redact(step.value),
         reasoning: secrets.redact(step.reasoning),
         source: step.source,
         screenshotPath: saved ? relative(runDir, join(dir, name)) : null,
@@ -93,6 +95,7 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
       const saved = await page.screenshot(join(dir, name)).then(() => true, () => false);
       const done: Step = {
         ...step,
+        value: step.value && secrets.redact(step.value),
         position: steps.length + 1,
         target: result.target,
         reasoning: secrets.redact(step.reasoning),
@@ -100,6 +103,8 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
         outcome: result.outcome,
         message: result.message,
         problems: result.problems,
+        changes: result.changes,
+        print: result.print,
         box: result.box,
         screenshotPath: saved ? relative(runDir, join(dir, name)) : null,
         createdAt: new Date().toISOString(),
@@ -116,7 +121,7 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
     if (opened.outcome === "failed") throw new Error(`Could not open ${flow.startUrl}: ${opened.message}`);
 
     let view = await page.view();
-    const saved = input.replay ? flow.replaySteps[device] : undefined;
+    const saved = input.replay ? savedSteps(flow, device) : undefined;
     let replayed = false;
     if (saved) {
       const outcome = await replaySteps(page, saved.steps, act);
@@ -128,20 +133,30 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
       }
     }
 
-    // A replay that ran to its end goes straight to the judge. Otherwise the AI takes over.
-    if (!replayed) view = await explore(page, view, act);
-    checkStopped();
-    input.onEvent?.({ type: "judge", ...check });
+    const judge = async () => {
+      checkStopped();
+      input.onEvent?.({ type: "judge", ...check });
+      return brain.judge({
+        flow,
+        device,
+        actions: steps.map((step) => describeStep(step, { changes: true })),
+        finalPage: describeView({ ...view, outline: withoutRefs(view.outline) }),
+        screenshot: await page.screenshot(),
+      });
+    };
 
-    const judgement = await brain.judge({
-      flow,
-      device,
-      actions: steps.map(describeStep),
-      finalPage: describeView(view),
-      screenshot: await page.screenshot(),
-    });
+    // A replay that ran to its end goes to the judge. If that is not enough, or a step failed, the AI takes over.
+    let judgement = replayed ? await judge() : null;
+    if (!judgement?.passed) {
+      const explored = await explore(page, view, act, judgement);
+      view = explored.view;
+      judgement = await judge();
+      if (judgement.passed && explored.reached === false) {
+        throw new Error(`Two AI opinions disagree. The visitor did not reach the goal: ${explored.summary} The judge says it worked: ${judgement.summary}`);
+      }
+    }
     verdict = toVerdict(judgement, steps);
-    if (verdict.status === "pass") recording = toRecording(steps, view, page.url);
+    if (verdict.status === "pass") recording = toRecording(flow, steps, view, page.url);
   } catch (error) {
     fatal = error instanceof BrainError && error.fatal;
     const message = secrets.redact(error instanceof Error ? error.message : String(error));
@@ -154,17 +169,18 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
     page: VisitorPage,
     view: PageView,
     act: Act,
-  ): Promise<PageView> {
+    judgement: Judgement | null,
+  ): Promise<{ view: PageView; reached: boolean | null; summary: string }> {
     const visitor = brain.startVisitor({ flow, device, testMode, secretNames: secrets.names, maxSteps: settings.maxSteps });
     let report =
       steps.length > 1
-        ? `Saved steps were replayed first, but the last one did not behave as before. You take over from here.\n${steps.map(describeStep).join("\n")}`
+        ? `Saved steps were replayed first, but ${judgement ? `the goal was not reached: ${judgement.summary}` : "the last one did not behave as before."} You take over from here.\n${steps.map((step) => describeStep(step)).join("\n")}`
         : `The start page is open.${steps[0]?.problems.length ? `\n${steps[0].problems.join("\n")}` : ""}`;
     let image: Buffer | undefined;
 
     for (let used = 0; used < settings.maxSteps; used++) {
       const decision: Decision = await visitor.next({ report, page: describeView(view), ...(image && { image }) });
-      if (decision.type === "finish") return view;
+      if (decision.type === "finish") return { view, reached: decision.reached, summary: secrets.redact(decision.summary) };
 
       const { action, value, reasoning, expectation } = decision;
       const result = await act({ action, value, reasoning, expectation, source: "ai" }, decision.ref);
@@ -173,7 +189,7 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutput> {
       const left = settings.maxSteps - used - 1;
       report = [`Result: ${result.outcome}. ${result.message}.`, ...result.problems, `${left} actions left.`].join("\n");
     }
-    return view;
+    return { view, reached: null, summary: "" };
   }
 
   async function finish(): Promise<AttemptOutput> {
@@ -230,12 +246,13 @@ async function replaySteps(
   return null;
 }
 
-function toRecording(steps: Step[], view: PageView, url: string): Recording {
+function toRecording(flow: Flow, steps: Step[], view: PageView, url: string): Recording {
   return {
+    goal: goalOf(flow),
     steps: steps
       .slice(1)
       .filter((step) => (step.outcome === "changed" || step.outcome === "no_change") && step.action !== "look")
-      .map((step) => ({ action: step.action, target: step.target, value: step.value, changed: step.outcome === "changed" })),
+      .map((step) => ({ action: step.action, target: step.target, value: step.value, changed: step.outcome === "changed", ...(step.print && { print: step.print }) })),
     finalPath: pathShape(url),
     finalHeading: textShape(mainHeading(view.outline)),
   };
@@ -244,8 +261,8 @@ function toRecording(steps: Step[], view: PageView, url: string): Recording {
 function toVerdict(judgement: Judgement, steps: Step[]): Pick<Session, "status" | "stoppedBy" | "summary" | "diagnosis"> {
   if (judgement.passed) return { status: "pass", stoppedBy: null, summary: judgement.summary, diagnosis: null };
   const refusal = steps.findLast((step) => step.outcome === "refused");
-  // Our own rules stopped the visitor, so this says nothing about the app.
-  if (refusal && refusal === steps.findLast((step) => step.outcome !== "no_change" || step.action !== "look")) {
+  // Our own rules stopped the visitor, so this says nothing about the app, unless something in it failed afterwards.
+  if (refusal && !steps.slice(refusal.position).some((step) => step.problems.length)) {
     return { status: "blocked", stoppedBy: "safety", summary: refusal.message, diagnosis: null };
   }
   const { title, explanation, severity, evidence, fixPrompt } = judgement;
@@ -257,10 +274,10 @@ function toVerdict(judgement: Judgement, steps: Step[]): Pick<Session, "status" 
   };
 }
 
-export function describeStep(step: Step): string {
+export function describeStep(step: Step, options: { changes?: boolean } = {}): string {
   const target = step.target ? ` ${step.target.role} "${step.target.name}"` : "";
   const value = step.value ? ` with "${step.value}"` : "";
-  const problems = step.problems.map((problem) => `\n   ${problem}`).join("");
+  const problems = [...step.problems, ...(options.changes ? (step.changes ?? []) : [])].map((line) => `\n   ${line}`).join("");
   return `${step.position}. ${step.action}${target}${value}. ${step.message}. Now at ${step.pageUrl}${problems}`;
 }
 

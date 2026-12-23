@@ -35,7 +35,7 @@ npx playwright install chromium
 
 Choose how to reach Claude, with `claudeAccess` in `flawly.config.json`:
 
-- **`"plan"`** uses your own Claude plan through [Claude Code](https://code.claude.com/docs). Sign in once with `claude` and `/login`. If the `claude` command is not on your PATH, set `CLAUDE_COMMAND` in `.env` to its full path. There is no charge per request, but it counts toward your plan's usage limits. The run stops when it sees paid extra usage. This is for your own local use only. Anthropic does not allow products to offer claude.ai logins to their customers. The config in this repository uses it.
+- **`"plan"`** uses your own Claude plan through [Claude Code](https://code.claude.com/docs). Sign in once with `claude` and `/login`. If the `claude` command is not on your PATH, set `CLAUDE_COMMAND` in `.env` to its full path. There is no charge per request, but it counts toward your plan's usage limits. The run stops when it sees paid extra usage, but it can only see that after a request was sent. Turn extra usage off in your Claude settings to rule it out. This is for your own local use only. Anthropic does not allow products to offer claude.ai logins to their customers. The config in this repository uses it.
 - **`"api"`** is the default and is billed per request. Run `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`. An API key can also go in a `.env` file. Copy `.env.example` to start.
 
 ## Try it on the demo shop
@@ -49,7 +49,13 @@ npm run flawly -- report
 
 Then stop the shop, start `npm run shop:broken`, and run `qa` again. The broken shop looks the same, but its checkout fails.
 
-`npm run flawly -- help` lists every option. `qa` exits with 0 when all is good, 2 when the app blocks a flow, and 1 when something could not be checked.
+`npm run flawly -- help` lists every option. `qa` exits with 0 when all is good, 2 when the app blocks a flow, and 1 when something could not be checked or was flaky.
+
+## How a check is decided
+
+The first run of a flow is done by an AI visitor, and a separate AI judge decides from the evidence whether it worked. When it did, the steps are saved with a short print of each page. Later runs repeat the steps without AI. If every page shows the same as before, the check passes. If anything differs, even one price, the judge looks again. After you edit a flow, its saved steps no longer count.
+
+Mapping does not sign in, so pages behind a login are not found yet. Add such flows to `flows.json` by hand.
 
 ## Settings
 
@@ -73,6 +79,7 @@ With `api`, if Claude declines a request, Anthropic answers it with a fallback m
 - Test only sites you own or have permission to test.
 - The visitor can't leave the site. Order, payment, delete and send buttons are refused unless the site is in `testModeOrigins`. These rules are code, not requests to the AI.
 - The rules recognize English and German button labels, and forms with payment fields. A risky button with an unusual label can still slip through, so use a test environment.
+- Secrets are typed for you and never reach Claude, the logs or the saved text. Fields with a secret or a card number show dots in pictures and videos. If a page prints a secret somewhere else, a picture can still show it, so use test accounts.
 - Text on tested pages reaches Claude as marked data, not as instructions.
 
 ## Develop

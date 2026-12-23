@@ -23,7 +23,8 @@ import {
   type Settings,
 } from "@flawly/core";
 
-const cmd = PRODUCT.command;
+/** Hints that work as they are, also when started through npm. */
+const cmd = process.env.npm_lifecycle_event === PRODUCT.command ? `npm run ${PRODUCT.command} --` : PRODUCT.command;
 const HELP = `${PRODUCT.name}: ${PRODUCT.tagline}
 
   ${cmd} map <url>                      Find the user flows of a site and save them
@@ -37,7 +38,7 @@ Options for qa
   --no-replay               Let the AI do every step again
   --headed                  Show the browser
 
-Exit codes: 0 all good, 2 a flow is blocked by the app, 1 something could not be checked.
+Exit codes: 0 all good, 2 a flow is blocked by the app, 1 something could not be checked or was flaky.
 Test only sites you own or have permission to test.`;
 
 /** Lets tests run the commands with a scripted AI. */
@@ -132,7 +133,9 @@ async function qa(args: string[], { cwd, makeBrain }: Deps): Promise<number> {
   });
   const url = readUrl(values.url, `${cmd} qa --url <url> --all-flows`);
   if (!values["all-flows"] === !values.flow) throw new Error("Choose either --all-flows or --flow <id>.");
-  const devices = values.device ? [DeviceName.parse(values.device)] : DeviceName.options;
+  const device = DeviceName.optional().safeParse(values.device);
+  if (!device.success) throw new Error(`There is no device "${values.device}". Choose ${DeviceName.options.join(" or ")}.`);
+  const devices = device.data ? [device.data] : DeviceName.options;
 
   const settings = loadSettings(cwd);
   const store = new Store(cwd);
@@ -147,12 +150,14 @@ async function qa(args: string[], { cwd, makeBrain }: Deps): Promise<number> {
 
   const replay = !values["no-replay"];
   const estimate = estimateRunCost(settings.model, flows, devices, replay);
+  const most = estimateRunCost(settings.model, flows, devices, false);
+  const range = estimate < most ? `$${estimate.toFixed(2)} if the site is unchanged, up to about $${most.toFixed(2)} if every flow needs the AI` : `about $${most.toFixed(2)}`;
   const budget = new Budget(settings.maxCostUsd);
   console.log(`${flows.length} flows on ${devices.join(" and ")}, with ${settings.model}.`);
   console.log(
     settings.claudeAccess === "plan"
-      ? `This uses your Claude plan, worth about $${estimate.toFixed(2)} at API prices. Failures use more. It stops at $${budget.limit.toFixed(2)} worth.\n`
-      : `Estimated AI cost: about $${estimate.toFixed(2)}. Failures cost extra. The run stops at $${budget.limit.toFixed(2)}.\n`,
+      ? `This uses your Claude plan. Worth at API prices: ${range}. Failures use more. It stops at $${budget.limit.toFixed(2)} worth.\n`
+      : `Estimated AI cost: ${range}. Failures cost extra. The run stops at $${budget.limit.toFixed(2)}.\n`,
   );
   const brain = await makeBrain(settings, budget);
 

@@ -47,4 +47,9 @@ for (const button of $$("[data-copy]")) button.addEventListener("click", async (
   catch { getSelection().selectAllChildren(text); button.textContent = "Selected, now press copy"; }
 });
 document.querySelector("time").textContent = new Date(document.querySelector("time").dateTime).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+// On a phone the film scrolls sideways, so start where the trouble is.
+for (const film of $$(".film")) {
+  const trouble = film.querySelector(".trouble");
+  if (trouble) film.scrollLeft = trouble.offsetLeft - film.offsetLeft - 60;
+}
 `;

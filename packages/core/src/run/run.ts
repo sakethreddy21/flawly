@@ -8,6 +8,7 @@ import type { DeviceName, Flow, FlowsFile, Recording, Result, Run, Session } fro
 import type { RunEvent } from "../schema/events.ts";
 import type { Store } from "../schema/store.ts";
 import type { Secrets } from "../safety/secrets.ts";
+import { goalOf } from "../judge/rules.ts";
 import { collectIssues } from "../judge/summary.ts";
 import { runAttempt } from "./attempt.ts";
 
@@ -125,25 +126,22 @@ export function summarize(flowId: string, device: DeviceName, sessions: Session[
   const last = sessions.at(-1);
   if (!last) return { flowId, device, status: "error", stoppedBy: null, summary: stopped ?? "This check did not start." };
   const { stoppedBy, summary } = last;
-  const failedBefore = sessions.some((session) => session.status === "blocked");
-  if (stopped && failedBefore && stoppedBy !== "safety" && (sessions.length === 1 || last.status === "error")) {
-    return { flowId, device, status: "error", stoppedBy: null, summary: "It failed once, but the run stopped before the second try could confirm it." };
+  const failure = sessions.find((session) => session.status === "blocked");
+  if (stopped && failure && stoppedBy !== "safety" && (sessions.length === 1 || last.status === "error")) {
+    return { flowId, device, status: "error", stoppedBy: null, summary: `It failed once, but the run stopped before a second try could confirm it: ${failure.summary}` };
   }
-  if (last.status === "pass" && failedBefore) {
+  if (last.status === "pass" && failure) {
     return { flowId, device, status: "flaky", stoppedBy: null, summary: "Failed once, then passed on the retry." };
   }
   return { flowId, device, status: last.status, stoppedBy, summary };
 }
 
-/** 0 = all good, 2 = the app has a flaw, 1 = something could not be checked. */
+/** 0 = all good, 2 = the app has a flaw, 1 = something could not be checked or was flaky. */
 export function exitCode(run: Pick<Run, "results">): 0 | 1 | 2 {
   if (run.results.some((result) => result.status === "blocked" && result.stoppedBy === "app")) return 2;
-  if (run.results.some((result) => result.status === "error" || result.stoppedBy === "safety")) return 1;
+  if (run.results.some((result) => result.status === "error" || result.status === "flaky" || result.stoppedBy === "safety")) return 1;
   return 0;
 }
-
-/** What a flow must do. Its name does not matter. */
-export const goalOf = (flow: Pick<Flow, "startUrl" | "steps" | "successCondition">) => JSON.stringify([flow.startUrl, flow.steps, flow.successCondition]);
 
 /** Reads the file again first, so edits made during the run are kept. A flow whose goal was edited meanwhile is not proven by this run. */
 function saveRecordings(store: Store, origin: string, tested: Flow[], recordings: { flowId: string; device: DeviceName; recording: Recording }[]) {

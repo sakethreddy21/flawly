@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Target } from "../schema/records.ts";
 
 export interface SnapshotNode {
@@ -13,15 +14,19 @@ export function parseSnapshot(snapshot: string): SnapshotNode[] {
     let text = line.trim().replace(/^- /, "");
     // Lines with special characters are wrapped in YAML single quotes.
     if (text.startsWith("'")) text = text.slice(1).replaceAll("''", "'");
-    const match = /^([a-z]+)(?: ("(?:[^"\\]|\\.)*"))?((?: \[[^\]]*\])*)/.exec(text);
+    const match = /^([a-z]+)(?: ("(?:[^"\\]|\\.)*"))?((?: \[[^\]]*\])*)(?:: (.+))?/.exec(text);
     const ref = match?.[3] ? /\[ref=(\w+)\]/.exec(match[3])?.[1] : undefined;
     if (!match || !ref) continue;
-    nodes.push({ role: match[1]!, name: match[2] ? unquote(match[2]) : "", ref });
+    nodes.push({ role: match[1]!, name: match[2] ? unquote(match[2]) : PLAIN.has(match[1]!) ? unquote(match[4] ?? "") : "", ref });
   }
   return nodes;
 }
 
+/** Elements without a label of their own. Their text is what tells them apart. */
+const PLAIN = new Set(["generic", "paragraph", "listitem", "cell", "strong", "emphasis"]);
+
 function unquote(text: string): string {
+  if (!text.startsWith('"')) return text;
   try {
     return JSON.parse(text);
   } catch {
@@ -44,6 +49,77 @@ export function findTarget(snapshot: string, target: Target): string | null {
 
 /** The outline without references, which change even when the page does not. */
 export const withoutRefs = (snapshot: string) => snapshot.replace(/ \[(ref=\w+|active|cursor=pointer)\]/g, "");
+
+/** Splits an outline that was read with positions into the plain outline and the controls on screen. */
+export function readBoxes(snapshot: string, height: number): { outline: string; onScreen: Set<number> } {
+  const onScreen = new Set<number>();
+  const lines = snapshot.split("\n").map((line, i) => {
+    const box = / \[box=([^\]]*)\]/.exec(line);
+    if (!box) {
+      // Details such as a link's address belong to the line above.
+      if (onScreen.has(i - 1)) onScreen.add(i);
+      return line;
+    }
+    const [, y, , h] = box[1]!.split(",").map(Number) as [number, number, number, number];
+    // Wrappers around the whole page say nothing about what is on screen.
+    if (h > 0 && y < height && y + h > 0 && h < 2 * height) onScreen.add(i);
+    return line.replace(box[0], "");
+  });
+  return { outline: lines.join("\n"), onScreen };
+}
+
+/** Cuts a long outline. What is on screen stays, then as much as fits from the top. */
+export function shorten(outline: string, onScreen: Set<number>, limit: number): string {
+  if (outline.length <= limit) return outline;
+  const lines = outline.split("\n");
+  const kept = new Set<number>();
+  let size = 0;
+  const keep = (i: number) => {
+    if (kept.has(i) || size + lines[i]!.length + 1 > limit) return;
+    kept.add(i);
+    size += lines[i]!.length + 1;
+  };
+  for (const i of onScreen) keep(i);
+  lines.forEach((_, i) => keep(i));
+  const out: string[] = [];
+  lines.forEach((line, i) => {
+    if (kept.has(i)) out.push(line);
+    else if (kept.has(i - 1) || i === 0) out.push("(part of the page is left out here; scroll to see more of it)");
+  });
+  return out.join("\n");
+}
+
+/** What a page shows, without order numbers, dates and times, which differ on every visit. Prices and amounts stay. */
+export function pagePrint(outline: string): string {
+  const steady = withoutRefs(outline)
+    .replace(/\b[0-9a-f]{8}-[0-9a-f-]{20,}\b/gi, "*")
+    .replace(/\b\d{4}-\d\d-\d\d\b|\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b/g, "*")
+    .replace(/\b\d{1,2}:\d\d(:\d\d)?( ?[ap]m)?\b/gi, "*")
+    .replace(/\b(\d{1,2}\.? )?(jan|feb|mar|mär|apr|may|mai|jun|jul|aug|sep|oct|okt|nov|dec|dez)[a-zä]*\.? \d{1,4}(, \d{4})?\b/gi, "*")
+    .replace(/\b(?=\w*\d)(?=\w*[a-z])\w{5,}\b/gi, "*")
+    .replace(/(?<![\d.,])\d{5,}(?![.,]?\d)/g, "*");
+  return createHash("sha256").update(steady).digest("hex").slice(0, 16);
+}
+
+/** The lines that appeared and disappeared between two outlines, for the judge. */
+export function outlineChanges(before: string, after: string, most = 10): string[] {
+  const clean = (text: string) => withoutRefs(text).split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("- /url:"));
+  const [old, now] = [clean(before), clean(after)];
+  const without = (lines: string[], others: string[]) => {
+    const left = new Map<string, number>();
+    for (const line of others) left.set(line, (left.get(line) ?? 0) + 1);
+    return lines.filter((line) => {
+      const count = left.get(line) ?? 0;
+      if (count) left.set(line, count - 1);
+      return !count;
+    });
+  };
+  const list = (sign: string, lines: string[]) => [
+    ...lines.slice(0, most).map((line) => `${sign} ${line.replace(/^- /, "").slice(0, 160)}`),
+    ...(lines.length > most ? [`${sign} (${lines.length - most} more lines)`] : []),
+  ];
+  return [...list("gone:", without(old, now)), ...list("new:", without(now, old))];
+}
 
 export const mainHeading = (snapshot: string) =>
   /heading "((?:[^"\\]|\\.)*)" \[level=1\]/.exec(snapshot)?.[1] ?? "";

@@ -13,6 +13,7 @@ import {
   headline,
   loadSettings,
   mergeFlows,
+  savedSteps,
   runFlows,
   Secrets,
   Store,
@@ -122,14 +123,14 @@ export class Studio {
     return {
       ...this.#summary(file, runs),
       allFlows: file.flows.map((full) => {
-        const { replaySteps, ...flow } = full;
+        const { replaySteps: _, ...flow } = full;
         const [desktop, mobile] = [latest(full, "desktop"), latest(full, "mobile")];
         return {
           ...flow,
-          saved: Object.keys(replaySteps) as ("desktop" | "mobile")[],
+          saved: (["desktop", "mobile"] as const).filter((device) => savedSteps(full, device)),
           latest: { ...(desktop && { desktop }), ...(mobile && { mobile }) },
           prepared: !!preparedFor(flow),
-          claudeCost: estimateRunCost(settings.model, [{ replaySteps }], ["desktop"], false),
+          claudeCost: estimateRunCost(settings.model, [full], ["desktop"], false),
         };
       }),
       runs: runs.map(summarizeRun),

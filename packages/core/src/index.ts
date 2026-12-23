@@ -11,5 +11,6 @@ export { checkPlanAccess, ClaudeCodeBrain } from "./ai/claude-code.ts";
 export { Budget, estimateRunCost } from "./ai/cost.ts";
 export { crawl, findFlows, type PageSeen } from "./map/map.ts";
 export { collectIssues, headline } from "./judge/summary.ts";
-export { exitCode, goalOf, runFlows } from "./run/run.ts";
+export { exitCode, runFlows } from "./run/run.ts";
+export { goalOf, savedSteps } from "./judge/rules.ts";
 export { writeReport } from "./report/report.ts";
