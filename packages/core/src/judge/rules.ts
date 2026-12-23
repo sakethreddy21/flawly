@@ -20,6 +20,8 @@ export function replayClearlyPassed(recording: Recording, steps: Step[], finalUr
   const replayed = steps.slice(1);
   return (
     steps.every((step) => step.source === "replay" && step.problems.length === 0) &&
+    !!steps[0]?.print &&
+    steps[0].print === recording.start &&
     replayed.length === recording.steps.length &&
     replayed.every((step, i) => !!step.print && step.print === recording.steps[i]!.print) &&
     pathShape(finalUrl) === recording.finalPath &&

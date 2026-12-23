@@ -127,8 +127,9 @@ export function summarize(flowId: string, device: DeviceName, sessions: Session[
   if (!last) return { flowId, device, status: "error", stoppedBy: null, summary: stopped ?? "This check did not start." };
   const { stoppedBy, summary } = last;
   const failure = sessions.find((session) => session.status === "blocked");
-  if (stopped && failure && stoppedBy !== "safety" && (sessions.length === 1 || last.status === "error")) {
-    return { flowId, device, status: "error", stoppedBy: null, summary: `It failed once, but the run stopped before a second try could confirm it: ${failure.summary}` };
+  const cutShort = !!stopped && sessions.length === 1;
+  if (failure && stoppedBy !== "safety" && (cutShort || last.status === "error")) {
+    return { flowId, device, status: "error", stoppedBy: null, summary: `It failed once: ${failure.summary} A second try could not confirm it: ${cutShort ? stopped : summary}` };
   }
   if (last.status === "pass" && failure) {
     return { flowId, device, status: "flaky", stoppedBy: null, summary: "Failed once, then passed on the retry." };

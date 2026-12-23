@@ -20,11 +20,11 @@ const control = (facts: Partial<ControlFacts>): ControlFacts => ({
 
 test.each(["Place order", "Pay now", "Buy it now", "Delete account", "Cancel subscription", "Jetzt kaufen", "Konto löschen", "Remove user", "Send message",
   "Order now", "Order", "Complete checkout", "Upgrade to Pro", "Start subscription", "Add to cart and pay now", "Remove item from inventory", "Reset database",
-  "Clear all", "Post comment", "Bestellung aufgeben", "Abo abschließen"])(
+  "Clear all data", "Upgrade now", "Passwort zurücksetzen", "Post comment", "Bestellung aufgeben", "Abo abschließen"])(
   "%s needs test mode", (name) => expect(whyRisky(control({ name }))).toBeTruthy(),
 );
 test.each(["Add to cart", "Search", "Go to checkout", "Remove from cart", "Sign in", "Next", "Bestellübersicht",
-  "Order history", "Sort order", "Remove item", "Clear all filters", "Blog post", "In den Warenkorb"])(
+  "Order history", "Sort order", "Remove item", "Clear all filters", "Clear all", "Filter zurücksetzen", "Upgrade guide", "Refund policy", "Weiter einkaufen", "Blog post", "In den Warenkorb"])(
   "%s is allowed", (name) => expect(whyRisky(control({ name, submits: true, submitLabel: name }))).toBeNull(),
 );
 test("a harmless label does not hide a payment form", () => {
@@ -72,9 +72,19 @@ test("a page print ignores order numbers and dates, but not prices or amounts", 
   expect(page("4f2a91", "2026-12-23", "€12.40")).not.toBe(page("4f2a91", "2026-12-23", "€0.00"));
 });
 
+test.each([
+  ["€12345", "€99999"], ["¥12800", "¥99999"], ["49EUR", "99EUR"], ["12.50EUR", "12.99EUR"], ["CHF150", "CHF950"], ["100kr", "900kr"], ["25000 points", "10000 points"],
+  ["Decaf 2", "Decaf 9"], ["Marmalade 12", "Marmalade 99"], ["paid 12345", "paid 99999"], ["Total 12345", "Total 0"],
+])("a print tells %s from %s", (a, b) => expect(pagePrint(`- text: ${a}`)).not.toBe(pagePrint(`- text: ${b}`)));
+test("the outline's quotes do not matter to a print", () => {
+  const page = (id: string) => pagePrint(`- paragraph [ref=e1]:\n  - text: Order number\n  - strong [ref=e2]: ${id}\n  - text: ", total €9.80."`);
+  expect(new Set(['"2236e536"', "3555c46a", '"22365360"', "a2236536"].map(page)).size).toBe(1);
+});
+
 test("the judge gets the lines that changed", () => {
   const before = '- cell "1" [ref=e1]\n- text: Total €12.40';
   expect(outlineChanges(before, '- cell "2" [ref=e7]\n- text: Total €24.80')).toEqual(['gone: cell "1"', "gone: text: Total €12.40", 'new: cell "2"', "new: text: Total €24.80"]);
+  expect(outlineChanges("", "- table [ref=e1]:\n  - rowgroup [ref=e2]:\n    - cell \"1\" [ref=e3]")).toEqual(['new: cell "1"']);
   expect(outlineChanges(before, before)).toEqual([]);
 });
 
@@ -135,7 +145,7 @@ test("a failure that passes on retry is flaky, and issues are grouped by flow", 
   const flaky = [session("blocked"), session("pass")];
   expect(summarize("buy", "desktop", flaky).status).toBe("flaky");
   expect(summarize("buy", "desktop", [session("blocked"), session("blocked")]).status).toBe("blocked");
-  expect(summarize("buy", "desktop", [session("blocked", { summary: "No order" }), session("error")], "limit")).toMatchObject({ status: "error", summary: expect.stringContaining("No order") });
+  expect(summarize("buy", "desktop", [session("blocked", { summary: "No order" }), session("error")], "limit")).toMatchObject({ status: "error", summary: "It failed once: No order A second try could not confirm it: error" });
   expect(summarize("buy", "desktop", [], "limit")).toMatchObject({ status: "error", summary: "limit" });
   const issues = collectIssues((["desktop", "mobile"] as const).map((device) => {
     const sessions = [session("blocked", { device })];

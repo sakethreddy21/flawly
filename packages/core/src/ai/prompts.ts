@@ -31,7 +31,8 @@ ${UNTRUSTED}
 - severity: critical when people cannot buy, sign up or sign in; high when a main feature fails; medium when there is a workaround; low for small defects.
 - evidence: quote the exact lines that prove it, most important first, at most five.
 - fixPrompt: a self-contained message to a coding assistant with the problem, how to reproduce it, the evidence, the expected behavior and where to look. Do not invent file names.
-- If it passed, use an empty title, explanation and fixPrompt, an empty evidence list, and severity low.
+- A message that starts with "Safety rule" means that this test tool refused an action. The app did nothing wrong there. Set stoppedBySafety to true only when such a refusal is the reason the goal was not reached. Set it to false when the app itself failed, before or after a refusal.
+- If it passed, use an empty title, explanation and fixPrompt, an empty evidence list, severity low and stoppedBySafety false.
 - Write for a developer in plain, short sentences.`;
 
 export const MAP_PROMPT = `You name the user flows of a web app from a crawl of its pages. A flow is something a visitor comes to do, from a start page to a visible result.
@@ -52,6 +53,7 @@ export const JudgementSchema = z.object({
   severity: z.enum(["critical", "high", "medium", "low"]),
   evidence: z.array(z.string()),
   fixPrompt: z.string(),
+  stoppedBySafety: z.boolean(),
 });
 export const FlowDrafts = z.object({
   flows: z.array(

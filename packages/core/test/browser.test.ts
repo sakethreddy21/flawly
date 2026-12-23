@@ -33,9 +33,24 @@ async function serve(handler: Handler): Promise<string> {
 }
 const html = (res: ServerResponse, body: string) => res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><title>T</title>${body}`);
 
-async function open(origin: string, options: { testMode?: boolean; secrets?: Secrets } = {}) {
+test.concurrent("controls far down a long page can be found and scrolled to", async () => {
+  const items = Array.from({ length: 400 }, (_, i) => `<li>Product ${i} <button onclick="picked.textContent='Picked ${i}'">Add</button></li>`).join("");
+  const origin = await serve((_, res) => html(res, `<p id="picked">None</p><div style="height:500px;overflow:auto"><ul>${items}</ul></div>`));
+  const { page } = await open(origin);
+  const ref = await page.find({ role: "button", name: "Add", nth: 254 });
+  await page.act({ kind: "click", ref });
+  expect((await page.view()).outline).toContain("Picked 254");
+  await page.close();
+
+  const again = (await open(origin)).page;
+  for (let i = 0; i < 25; i++) await again.act({ kind: "scroll", value: "down" });
+  expect((await again.view()).outline).toContain("Product 399");
+  await again.close();
+});
+
+async function open(origin: string, options: { testMode?: boolean; secrets?: Secrets } = {}, path = "/") {
   const page = await VisitorPage.open(browser, { origin, device: "desktop", testMode: false, secrets: new Secrets(), ...options });
-  await page.act({ kind: "goto", value: "/" });
+  await page.act({ kind: "goto", value: path });
   /** Acts on the control with this name. */
   const use = async (name: string, action: Action = { kind: "click" }) => {
     const { outline } = await page.view();
@@ -49,15 +64,22 @@ async function open(origin: string, options: { testMode?: boolean; secrets?: Sec
 test.concurrent("new tabs are followed on the site and refused outside it", async () => {
   const other = await serve((_, res) => html(res, "<h1>Other</h1>"));
   const origin = await serve((req, res) =>
-    req.url === "/slow"
+    req.url === "/go" ? void res.writeHead(302, { location: other }).end()
+    : req.url === "/slow"
       ? void setTimeout(() => html(res, "<h1>Slow page</h1>"), 1_500)
-      : html(res, `<a href="/slow" target="_blank">Inside</a><a href="${other}" target="_blank">Outside</a><button onclick="window.open('/slow')">Popup</button>`),
+      : html(res, `<a href="/slow" target="_blank">Inside</a><a href="${other}" target="_blank">Outside</a><button onclick="window.open('/slow')">Popup</button>${req.url === "/out" ? `<a href="${other}">Same tab</a><button onclick="window.open('/go')">Partner</button>` : ""}`),
   );
   const { page, use } = await open(origin);
   expect(await use("Outside")).toMatchObject({ outcome: "refused" });
   expect(await use("Inside")).toMatchObject({ outcome: "changed" });
   expect(page.url).toBe(`${origin}/slow`);
   await page.close();
+
+  const second = await open(origin, {}, "/out");
+  expect(await second.use("Same tab")).toMatchObject({ outcome: "refused" });
+  expect(await second.use("Partner")).toMatchObject({ outcome: "refused", message: expect.stringContaining(other) });
+  expect(second.page.url).toBe(`${origin}/out`); // the page is still there
+  await second.page.close();
   expect((await crawl(origin)).pages.map((entry) => entry.path)).toEqual(["/", "/slow"]);
 });
 
@@ -67,25 +89,37 @@ test.concurrent("without test mode, risky actions are refused however they are b
     if (req.method === "POST") posts.push(req.url!);
     html(res, `<h1>Pay</h1><div onclick="fetch('/div',{method:'POST'})">Pay now</div>
 <div onclick="fetch('/nested',{method:'POST'})"><span>Delete account</span></div>
-<form method="post" action="/form"><input aria-label="Card" autocomplete="cc-number"><button>Continue</button></form>`);
+<form method="post" action="/form"><input aria-label="Card" autocomplete="cc-number"><button>Continue</button></form>
+<iframe srcdoc="<form method=post action=/frame><input aria-label='Frame card' autocomplete=cc-number><button>Next</button></form>"></iframe>
+<div id="host"></div><form action="/search"><input aria-label="Find"></form>
+<script>host.attachShadow({mode:'open'}).innerHTML='<form method=post action=/shadow><input aria-label="Shadow card" autocomplete=cc-number><button>More</button></form>'</script>`);
   });
   const { page, use } = await open(origin);
   for (const name of ["Pay now", "Delete account", "Continue"]) expect(await use(name), name).toMatchObject({ outcome: "refused" });
   for (const value of ["Enter", "\n", "\r", "NumpadEnter"]) expect(await use("Card", { kind: "press", value }), JSON.stringify(value)).toMatchObject({ outcome: "refused" });
+  for (const name of ["Frame card", "Shadow card"]) expect(await use(name, { kind: "press", value: "Enter" }), name).toMatchObject({ outcome: "refused" });
   // The heading cannot take the focus, so Enter would go to the card field.
   await use("Card");
   expect(await use("Pay", { kind: "press", value: "Enter" })).toMatchObject({ outcome: "refused" });
   expect(await use("Card", { kind: "press", value: "4" })).toMatchObject({ outcome: "changed" });
   expect(posts).toEqual([]);
+  expect(await use("Find", { kind: "press", value: "Enter" })).toMatchObject({ outcome: "changed" }); // a plain search
   await page.close();
 });
 
 test.concurrent("a secret is typed, but never shown or named in a message", async () => {
-  const origin = await serve((_, res) => html(res, `<input aria-label="Code"><button>Go</button>`));
+  // This page throws away style sheets that others add, as some frameworks do.
+  const origin = await serve((_, res) =>
+    html(res, `<input aria-label="Code"><input aria-label="Card" name="card"><input aria-label="Name" name="name"><button>Go</button><script>document.adoptedStyleSheets=[]</script>`),
+  );
   const secrets = new Secrets({ code: "CODE" }, { CODE: "hunter2-SECRET" });
   const { page, use } = await open(origin, { secrets });
   const filled = await use("Code", { kind: "fill", value: "{{code}}" });
   expect(filled).toMatchObject({ outcome: "changed" });
+  await use("Card", { kind: "fill", value: "4242424242424242" });
+  await use("Name", { kind: "fill", value: "Alex" });
+  const inPage = browser.contexts().flatMap((context) => context.pages()).find((open) => open.url().startsWith(origin))!;
+  expect(await inPage.locator("input").evaluateAll((fields) => fields.map((field) => getComputedStyle(field).getPropertyValue("-webkit-text-security")))).toEqual(["disc", "disc", "none"]);
   const pressed = await use("Code", { kind: "press", value: "{{code}}" });
   expect(pressed).toMatchObject({ outcome: "refused" });
   expect(await page.act({ kind: "goto", value: "/?q={{code}}" })).toMatchObject({ outcome: "refused" });
@@ -144,8 +178,9 @@ function runner(origin: string, options: { testMode?: boolean } = {}) {
 test.concurrent("a replay passes only while the pages show the same, and only for the same goal", async () => {
   let price = "€12.40";
   let visits = 0;
+  let start = "€0.00";
   const origin = await serve((_, res) =>
-    html(res, `<h1>Cart</h1><button onclick="total.textContent='Total ${price}, order no. ${++visits}a4f00'">Add</button><p id="total">Total €0.00</p>`),
+    html(res, `<h1>Cart</h1><button onclick="total.textContent='Total ${price}, order no. ${++visits}a4f00'">Add</button><p id="total">Total ${start}</p>`),
   );
   const check = runner(origin);
   expect(await check("Cart", [["click", "Add"]])).toMatchObject({ statuses: ["pass", "pass"], decisions: 4 });
@@ -156,6 +191,12 @@ test.concurrent("a replay passes only while the pages show the same, and only fo
   expect(cheaper.seen).toHaveLength(2); // the heading is the same, but the judge has to look
   expect(cheaper.seen[0]!.actions.at(-1)).toContain("new: paragraph: Total €0.00, order no.");
   expect(cheaper.seen[0]!.finalPage).not.toContain("[ref=");
+
+  price = "¥12800";
+  await check("Cart", []);
+  expect((await check("Cart", [])).seen).toEqual([]);
+  start = "€9.80";
+  expect((await check("Cart", [])).seen).toHaveLength(2); // only the start page differs
 
   const edited = await check("A discount is shown", []);
   expect(edited.statuses).toEqual(["blocked", "blocked"]);
@@ -185,6 +226,11 @@ test.concurrent("our own refusal and a disagreement between the two AIs are not 
   const refused = await runner(origin)("Thank you", [["click", "Place order"], ["wait", ""]], false);
   expect(refused.run.results[0]).toMatchObject({ status: "blocked", stoppedBy: "safety" });
   expect(refused.run.issues).toEqual([]);
+  const other = await serve((_, res) => html(res, ""));
+  const shop = await serve((_, res) => html(res, `<h1>Shop</h1><a href="${other}">Terms</a><button>Create account</button>`));
+  const dead = await runner(shop, { testMode: true })("Welcome", [["click", "Terms"], ["click", "Create account"]], false);
+  expect(dead.run.results[0]).toMatchObject({ status: "blocked", stoppedBy: "app" });
+  expect(dead.run.issues).toHaveLength(1);
   const disagree = await runner(origin)("Shop", [], false);
   expect(disagree.run.results[0]).toMatchObject({ status: "error", summary: expect.stringContaining("disagree") });
   expect(readdirSync(disagree.dir)).toContain("run.json");
