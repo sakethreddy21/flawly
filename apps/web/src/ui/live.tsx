@@ -6,6 +6,8 @@ import { applyRunEvent, bestCheck, checkKey, DEVICE, play, type LiveCheck, type 
 import { messageOf, useShell } from "./context.tsx";
 import { Badge, describe, Ring, ScriptedTag, share, WhoDecides } from "./parts.tsx";
 
+const STATE = { waiting: "Waiting", running: "Running", again: "Second try", judging: "Judging", failed_once: "Failed once", done: "" } as const;
+
 /** Follows a run: one check large with its reasoning, and all of them small below. */
 export function LiveRunView({ runId, saved, onEnd }: { runId: string; saved?: Timed<JobEvent>[]; onEnd: (error: string | null) => void }) {
   const { api } = useShell();
@@ -39,7 +41,7 @@ export function LiveRunView({ runId, saved, onEnd }: { runId: string; saved?: Ti
   const shown = checks.find((check) => checkKey(check) === (picked ?? auto)) ?? checks[0];
   const nameOf = (check: LiveCheck) => run?.flows.find((flow) => flow.id === check.flowId)?.name ?? check.flowId;
   const done = checks.filter((check) => check.phase === "done").length;
-  const retried = checks.filter((check) => check.phase !== "done" && check.attempt > 1).length;
+  const retried = checks.filter((check) => check.phase !== "done" && (check.phase === "failed_once" || check.attempt > 1)).length;
   const broken = checks.filter((check) => check.result?.status === "blocked").length;
 
   return (
@@ -50,7 +52,7 @@ export function LiveRunView({ runId, saved, onEnd }: { runId: string; saved?: Ti
           <h1>{saved ? "Watching the run again" : run ? "Testing now" : "Starting the browser"}</h1>
           <p role="status">
             {done} of {checks.length} checks finished{broken > 0 && `, ${broken} broken`}
-            {retried > 0 && `, ${retried} failed once and being checked again`}
+            {retried > 0 && `, ${retried} failed once and will be checked again`}
           </p>
         </div>
         {saved ? (
@@ -85,7 +87,7 @@ export function LiveRunView({ runId, saved, onEnd }: { runId: string; saved?: Ti
               <span className={`thumb ${check.device}`}>{check.picture && <img src={api.fileUrl(runId, check.picture)} alt="" />}</span>
               <span className="name">{nameOf(check)}</span>
               <span className="state">
-                {DEVICE[check.device]} {check.result ? <Badge result={check.result} /> : <span>{check.phase === "waiting" ? "Waiting" : check.phase === "judging" ? "Judging" : check.attempt > 1 ? <b className="again">Failed once, checking again</b> : "Running"}</span>}
+                {DEVICE[check.device]} {check.result ? <Badge result={check.result} /> : <span className={check.phase === "failed_once" ? "again" : ""}>{STATE[check.phase === "running" && check.attempt > 1 ? "again" : check.phase]}</span>}
               </span>
             </button>
           </li>
@@ -141,6 +143,12 @@ function Thoughts({ check, name }: { check: LiveCheck; name: string }) {
         ))}
         {check.phase === "running" && !check.held && check.steps.at(-1)?.done && <li className="thinking">Looking at the page…</li>}
         {check.phase === "judging" && <li className="thinking">Checking if the goal was reached…</li>}
+        {check.phase === "failed_once" && (
+          <li className="outcome failed">
+            <p className="action">Failed once</p>
+            <p>It is checked again after the others, to be sure that the flaw is real.</p>
+          </li>
+        )}
         {check.result && (
           <li className="outcome">
             <Badge result={check.result} />

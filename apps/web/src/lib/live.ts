@@ -12,7 +12,7 @@ export interface LiveStep {
 }
 
 export interface LiveCheck extends CheckRef {
-  phase: "waiting" | "running" | "judging" | "done";
+  phase: "waiting" | "running" | "judging" | "failed_once" | "done";
   attempt: number;
   /** The failed first attempt is still on screen, until the second one has something to show. */
   held: boolean;
@@ -67,6 +67,8 @@ function applyToCheck(before: LiveCheck, event: Exclude<RunEvent, { type: "run" 
     }
     case "judge":
       return { ...check, phase: "judging" };
+    case "retry":
+      return { ...check, phase: "failed_once" };
     case "result":
       return { ...check, phase: "done", result: event.result };
   }

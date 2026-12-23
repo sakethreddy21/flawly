@@ -32,7 +32,7 @@ input[type=checkbox],input[type=radio]{accent-color:var(--film);width:18px;heigh
 
 .hero-picture{align-self:center;justify-self:end;width:min(100%,470px)}.hero-picture .mark{fill:none;stroke:var(--pencil);stroke-width:6;stroke-linecap:round;stroke-dasharray:1;animation:draw .7s .5s ease-out both}.hero-picture .mark+.mark{stroke-width:3;opacity:.7;animation-delay:1s}@keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
 
-.tag{display:inline-block;border:1.5px solid currentColor;border-radius:7px;padding:2px 9px;font-size:14px;font-weight:700;margin-bottom:10px}.stage-band .tag{color:var(--mark)}.wall .again{color:#ff9c8c;font-weight:600}
+.tag{display:inline-block;border:1.5px solid currentColor;border-radius:7px;padding:2px 9px;font-size:14px;font-weight:700;margin-bottom:10px}.stage-band .tag{color:var(--mark)}.wall .again{color:#ff9c8c;font-weight:700}
 .edited{background:#fff3c4;border-radius:10px;padding:9px 14px;margin-top:10px;font-size:15px}.flow-row input:disabled~.what label{color:var(--soft)}
 
 /* Home */

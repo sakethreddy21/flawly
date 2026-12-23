@@ -57,12 +57,13 @@ export async function runFlows(input: RunInput): Promise<Run> {
   let stopped: string | null = null;
 
   try {
-    const queue = [...jobs];
+    // A second attempt goes to the end of the queue: every flow gets its first result early, and time passes before the retry.
+    const queue = jobs.map((job) => ({ job, attempt: 1, sessions: [] as Session[] }));
     const worker = async () => {
-      for (let job = queue.shift(); job; job = queue.shift()) {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const { job, attempt, sessions } = next;
         const { flow, device } = job;
-        const sessions: Session[] = [];
-        for (let attempt = 1; attempt <= 2 && !stopped; attempt++) {
+        if (!stopped) {
           const output = await runAttempt({
             ...input,
             browser,
@@ -77,7 +78,12 @@ export async function runFlows(input: RunInput): Promise<Run> {
           sessions.push(output.session);
           if (output.recording) recordings.push({ flowId: flow.id, device, recording: output.recording });
           if (output.fatal) stopped = output.session.summary;
-          if (output.session.status === "pass" || output.session.stoppedBy === "safety") break;
+          const settled = output.session.status === "pass" || output.session.stoppedBy === "safety";
+          if (!settled && attempt === 1 && !stopped) {
+            input.onEvent?.({ type: "retry", flowId: flow.id, device });
+            queue.push({ job, attempt: 2, sessions });
+            continue;
+          }
         }
         const result = summarize(flow.id, device, sessions, stopped);
         outcomes.set(job, { sessions, result });

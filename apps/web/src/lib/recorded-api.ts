@@ -103,12 +103,19 @@ export function recordedApi(recording: Recording): Api {
   /** Three checks at a time, like a real run. */
   function timeline(plan: RunPlan): Timed<RunEvent>[] {
     const lanes = Array.from({ length: LANES }, () => 600);
-    const events = plan.checks.flatMap((check) => {
-      const part = partOf(check);
+    const parts = plan.checks.map((check) => partOf(check).events);
+    const second = (events: Timed<RunEvent>[]) => {
+      const start = events.findIndex((event) => event.type === "attempt" && event.attempt === 2);
+      return start < 0 ? events.length : start;
+    };
+    const attempts = [...parts.map((events) => events.slice(0, second(events))), ...parts.map((events) => events.slice(second(events)))];
+    const events = attempts.flatMap((part) => {
+      if (!part.length) return [];
+      const from = part[0]!.at;
       const lane = lanes.indexOf(Math.min(...lanes));
       const start = lanes[lane]!;
-      lanes[lane] = start + (part.events.at(-1)?.at ?? 0) + 150;
-      return part.events.map((event) => ({ ...event, at: event.at + start }));
+      lanes[lane] = start + part.at(-1)!.at - from + 150;
+      return part.map((event) => ({ ...event, at: event.at - from + start }));
     });
     const first: Timed<RunEvent> = { type: "run", at: 0, runId: plan.id, origin: recording.origin, ai: "scripted", flows: flowsOf(plan), checks: plan.checks.map(({ flowId, device }) => ({ flowId, device })) };
     return [first, ...events.sort((a, b) => a.at - b.at)];

@@ -24,4 +24,6 @@ export type RunEvent =
   | ({ type: "step"; step: Step } & CheckRef)
   /** The visitor has stopped and the result is being judged. */
   | ({ type: "judge" } & CheckRef)
+  /** The first attempt failed. A second one follows once every other check had its first. */
+  | ({ type: "retry" } & CheckRef)
   | { type: "result"; result: Result };
