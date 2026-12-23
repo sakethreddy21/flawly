@@ -24,7 +24,7 @@ process.stdin.on("data", (d) => (input += d)).on("end", () => {
 }
 const answer = (structured_output: unknown) => ({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.02, structured_output });
 const click = { type: "act", reasoning: "Buy", action: "click", ref: "e1", value: null, expectation: "Added", reached: null, summary: null };
-const flow = { name: "Buy", steps: ["Buy it"], successCondition: "Confirmed" };
+const flow = { id: "buy", name: "Buy", steps: ["Buy it"], successCondition: "Confirmed" };
 const task = { flow, device: "desktop" as const, testMode: true, secretNames: [], maxSteps: 24 };
 
 afterEach(() => vi.unstubAllEnvs());

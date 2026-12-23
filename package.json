@@ -6,15 +6,19 @@
     "node": ">=22.18"
   },
   "workspaces": [
+    "apps/*",
     "packages/*",
     "examples/*"
   ],
   "scripts": {
+    "demo": "node apps/web/scripts/demo.ts",
+    "demo:record": "node apps/web/scripts/record.ts",
+    "demo:share": "node apps/web/scripts/share.ts",
     "flawly": "node packages/cli/src/bin.ts",
     "shop": "node examples/demo-shop/src/main.ts --mode=working",
     "shop:broken": "node examples/demo-shop/src/main.ts --mode=broken",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p apps/web"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

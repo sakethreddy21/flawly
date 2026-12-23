@@ -25,7 +25,8 @@ main{max-width:1200px;margin:0 auto;padding:36px 40px}.lead{color:var(--soft);fo
 button,.button{display:inline-block;font:inherit;font-weight:600;background:var(--leaf);color:#fff;border:0;border-radius:99px;padding:11px 22px;cursor:pointer;text-decoration:none}
 button.small{margin-left:6px;padding:0;width:32px;height:32px;background:var(--page);color:var(--ink)}
 input{font:inherit;padding:11px 14px;border:1.5px solid var(--line);border-radius:12px;width:100%;background:#fff;color:inherit}input:focus{outline:3px solid #8fc3a5;border-color:var(--leaf)}
-label{display:block;font-weight:600;font-size:15px}label input{font-weight:400;font-size:16px;margin-top:4px}form.search{display:flex;gap:8px;width:360px}
+label{display:block;font-weight:600;font-size:15px}label input{font-weight:400;font-size:16px;margin-top:4px}form.search{position:relative;display:flex;gap:8px;width:360px}
+.suggest{position:absolute;z-index:2;top:calc(100% + 6px);left:0;right:0;margin:0;padding:6px;list-style:none;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 30px #17382b26}.suggest:empty{display:none}.suggest a{display:block;padding:9px 12px;border-radius:9px;text-decoration:none;font-weight:600}.suggest a:hover{background:var(--page)}
 .panel{background:var(--card);border-radius:18px;padding:26px 28px}.panel h2{font-size:22px;margin:0 0 12px}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:14px 4px;border-bottom:1px solid var(--line)}td:last-child,th:last-child{text-align:right}thead th{font-size:14px;color:var(--soft)}
 .item{display:flex;align-items:center;gap:16px;font-weight:600}.item .thumb{width:56px;height:64px;border-radius:10px;display:grid;place-items:center}.item .tin{height:52px}
@@ -46,6 +47,17 @@ ${script}
 
 const shelf = (p: Product, className = "shelf") => `<div class="${className}" style="background:${backdrop(p)}">${tin(p)}</div>`;
 
+const suggestScript = `
+const teas=${JSON.stringify(products.map((p) => [p.id, p.name]))};
+const suggest=document.querySelector('.suggest'),field=document.querySelector('.search input');
+field.addEventListener('input',()=>{
+  const word=field.value.trim().toLowerCase();
+  suggest.replaceChildren(...teas.filter(([,name])=>word&&name.toLowerCase().includes(word)).map(([id,name])=>{
+    const item=document.createElement('li'),link=document.createElement('a');
+    link.href='/tea/'+id;link.textContent=name;item.append(link);return item;
+  }));
+});`;
+
 const addScript = `
 for(const b of document.querySelectorAll('[data-add]'))b.addEventListener('click',async()=>{
   const res=await post('/api/cart',{id:b.dataset.add,quantity:1});
@@ -54,14 +66,14 @@ for(const b of document.querySelectorAll('[data-add]'))b.addEventListener('click
   document.querySelector('#status').textContent=b.dataset.name+' is in your cart.';
 });`;
 
-export function listPage(count: number, query: string) {
+export function listPage(count: number, query: string, coverSearch = false) {
   const found = products.filter((p) => `${p.name} ${p.blurb}`.toLowerCase().includes(query.trim().toLowerCase()));
   const cards = found.map((p) => `<li class="card">${shelf(p)}<div class="info">
 <h2><a href="/tea/${p.id}">${esc(p.name)}</a></h2><p>${euros(p.price)}</p>
 <button type="button" data-add="${p.id}" data-name="${esc(p.name)}">Add to cart</button></div></li>`).join("");
   return layout(count, "Loose leaf tea", `<div class="top"><div><h1>${query ? `Results for “${esc(query)}”` : "Loose leaf tea"}</h1><p class="lead">Small batches, blended in our own kitchen.</p></div>
-<form class="search" action="/" role="search"><input name="q" aria-label="Search teas" value="${esc(query)}"><button>Search</button></form></div>
-<p id="status" class="status" role="status"></p>${found.length ? `<ul class="grid">${cards}</ul>` : "<p>No teas match your search.</p>"}`, addScript);
+<form class="search" action="/" role="search"><input name="q" aria-label="Search teas" value="${esc(query)}"><button>Search</button><ul class="suggest" aria-label="Suggestions"></ul></form></div>${coverSearch ? "<style>@media(max-width:760px){.suggest{top:0}}</style>" : ""}
+<p id="status" class="status" role="status"></p>${found.length ? `<ul class="grid">${cards}</ul>` : "<p>No teas match your search.</p>"}`, addScript + suggestScript);
 }
 
 export function productPage(count: number, p: Product) {

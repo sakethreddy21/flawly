@@ -4,9 +4,12 @@ import type { Brain } from "../ai/brain.ts";
 import type { Budget } from "../ai/cost.ts";
 import { launchBrowser } from "../browser/browser.ts";
 import type { Settings } from "../config/settings.ts";
-import type { DeviceName, Flow, FlowsFile, Issue, Recording, Result, Run, Session } from "../schema/records.ts";
+import type { DeviceName, Flow, FlowsFile, Recording, Result, Run, Session } from "../schema/records.ts";
+import type { RunEvent } from "../schema/events.ts";
 import type { Store } from "../schema/store.ts";
 import type { Secrets } from "../safety/secrets.ts";
+import { goalOf } from "../judge/rules.ts";
+import { collectIssues } from "../judge/summary.ts";
 import { runAttempt } from "./attempt.ts";
 
 export interface RunInput {
@@ -22,6 +25,12 @@ export interface RunInput {
   settings: Settings;
   secrets: Secrets;
   store: Store;
+  /** Who decides. Only the sample shop has scripted decisions. */
+  ai?: Run["ai"];
+  /** Stops the run. Checks that have not finished count as not checked. */
+  signal?: AbortSignal;
+  /** Follows the run live. The browser then takes one more picture before each action. */
+  onEvent?: (event: RunEvent) => void;
   onResult?: (flow: Flow, result: Result) => void;
 }
 
@@ -33,19 +42,29 @@ export async function runFlows(input: RunInput): Promise<Run> {
   const runDir = store.runDir(id);
   mkdirSync(runDir, { recursive: true });
 
-  const browser = await launchBrowser({ headed: input.headed ?? false });
   const jobs = input.flows.flatMap((flow) => input.devices.map((device) => ({ flow, device })));
+  const flows = input.flows.map(({ id, name, startUrl, steps, successCondition }) => ({ id, name, startUrl, steps, successCondition }));
+  input.onEvent?.({
+    type: "run",
+    runId: id,
+    origin: file.app.origin,
+    ai: input.ai ?? "claude",
+    flows,
+    checks: jobs.map(({ flow, device }) => ({ flowId: flow.id, device })),
+  });
+  const browser = await launchBrowser({ headed: input.headed ?? false });
   const outcomes = new Map<(typeof jobs)[number], { sessions: Session[]; result: Result }>();
   const recordings: { flowId: string; device: DeviceName; recording: Recording }[] = [];
   let stopped: string | null = null;
 
   try {
-    const queue = [...jobs];
+    // A second attempt goes to the end of the queue: every flow gets its first result early, and time passes before the retry.
+    const queue = jobs.map((job) => ({ job, attempt: 1, sessions: [] as Session[] }));
     const worker = async () => {
-      for (let job = queue.shift(); job; job = queue.shift()) {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const { job, attempt, sessions } = next;
         const { flow, device } = job;
-        const sessions: Session[] = [];
-        for (let attempt = 1; attempt <= 2 && !stopped; attempt++) {
+        if (!stopped) {
           const output = await runAttempt({
             ...input,
             browser,
@@ -60,10 +79,16 @@ export async function runFlows(input: RunInput): Promise<Run> {
           sessions.push(output.session);
           if (output.recording) recordings.push({ flowId: flow.id, device, recording: output.recording });
           if (output.fatal) stopped = output.session.summary;
-          if (output.session.status === "pass" || output.session.stoppedBy === "safety") break;
+          const settled = output.session.status === "pass" || output.session.stoppedBy === "safety";
+          if (!settled && attempt === 1 && !stopped) {
+            input.onEvent?.({ type: "retry", flowId: flow.id, device });
+            queue.push({ job, attempt: 2, sessions });
+            continue;
+          }
         }
         const result = summarize(flow.id, device, sessions, stopped);
         outcomes.set(job, { sessions, result });
+        input.onEvent?.({ type: "result", result });
         input.onResult?.(flow, result);
       }
     };
@@ -80,17 +105,19 @@ export async function runFlows(input: RunInput): Promise<Run> {
     mode: input.mode,
     model: settings.model,
     claudeAccess: settings.claudeAccess,
+    ai: input.ai ?? "claude",
+    ...(input.signal?.aborted && { stopped: true }),
     estimatedCostUsd: input.estimatedCostUsd,
     actualCostUsd: input.budget.spent,
     createdAt: createdAt.toISOString(),
     finishedAt: new Date().toISOString(),
-    flows: input.flows.map(({ id, name, startUrl, successCondition }) => ({ id, name, startUrl, successCondition })),
+    flows,
     results: ordered.map((outcome) => outcome.result),
     sessions: ordered.flatMap((outcome) => outcome.sessions),
     issues: collectIssues(ordered),
   };
   store.writeRun(run);
-  saveRecordings(store, file.app.origin, recordings);
+  saveRecordings(store, file.app.origin, input.flows, recordings);
   return run;
 }
 
@@ -110,24 +137,6 @@ export function summarize(flowId: string, device: DeviceName, sessions: Session[
   return { flowId, device, status: last.status, stoppedBy, summary };
 }
 
-const SEVERITY = ["critical", "high", "medium", "low"] as const;
-
-/** One issue per flow, listing every device it hit. Worst first. */
-export function collectIssues(outcomes: { sessions: Session[]; result: Result }[]): Issue[] {
-  const issues = new Map<string, Issue>();
-  for (const { sessions, result } of outcomes) {
-    if (result.status !== "blocked" && result.status !== "flaky") continue;
-    const diagnosis = sessions.findLast((session) => session.diagnosis)?.diagnosis;
-    if (!diagnosis) continue;
-    const flaky = result.status === "flaky";
-    const key = `${result.flowId}-${flaky ? "flaky" : "blocked"}`;
-    const known = issues.get(key);
-    if (known) known.devices.push(result.device);
-    else issues.set(key, { ...diagnosis, id: key, flowId: result.flowId, devices: [result.device], flaky });
-  }
-  return [...issues.values()].sort((a, b) => SEVERITY.indexOf(a.severity) - SEVERITY.indexOf(b.severity));
-}
-
 /** 0 = all good, 2 = the app has a flaw, 1 = something could not be checked or was flaky. */
 export function exitCode(run: Pick<Run, "results">): 0 | 1 | 2 {
   if (run.results.some((result) => result.status === "blocked" && result.stoppedBy === "app")) return 2;
@@ -135,13 +144,14 @@ export function exitCode(run: Pick<Run, "results">): 0 | 1 | 2 {
   return 0;
 }
 
-/** Reads the file again first, so edits made during the run are kept. */
-function saveRecordings(store: Store, origin: string, recordings: { flowId: string; device: DeviceName; recording: Recording }[]) {
+/** Reads the file again first, so edits made during the run are kept. A flow whose goal was edited meanwhile is not proven by this run. */
+function saveRecordings(store: Store, origin: string, tested: Flow[], recordings: { flowId: string; device: DeviceName; recording: Recording }[]) {
   const file = recordings.length ? store.readFlows(origin) : null;
   if (!file) return;
   for (const { flowId, device, recording } of recordings) {
     const flow = file.flows.find((candidate) => candidate.id === flowId);
-    if (!flow) continue;
+    const then = tested.find((candidate) => candidate.id === flowId);
+    if (!flow || !then || goalOf(flow) !== goalOf(then)) continue;
     flow.replaySteps[device] = recording;
     flow.status = "proven";
   }

@@ -287,7 +287,8 @@ export class VisitorPage {
     } catch (error) {
       await this.#settle();
       box = await this.#boxOf(action.ref);
-      return done("failed", shortError(error));
+      // The message can quote the page, so secrets go before it is cut short.
+      return done("failed", shortError(this.#options.secrets.redact(error instanceof Error ? error.message : String(error))));
     }
 
     await this.#settle();
@@ -302,6 +303,14 @@ export class VisitorPage {
     if (this.#page.url() === before.url) box = await this.#boxOf(action.ref);
     const changed = this.#page.url() !== before.url || withoutRefs(after) !== withoutRefs(before.outline);
     return done(changed ? "changed" : "no_change", changed ? "The page changed" : "Nothing visible changed on the page", after);
+  }
+
+  /** Brings a control into view and says where it is, before anything is done with it. */
+  async pointAt(ref: string | null): Promise<{ target: Target | null; box: Box | null }> {
+    const target = ref ? describeRef(this.#outline, ref) : null;
+    if (!target) return { target: null, box: null };
+    await this.#page.locator(`aria-ref=${ref}`).scrollIntoViewIfNeeded({ timeout: 1_000 }).catch(() => {});
+    return { target: { ...target, name: this.#options.secrets.redact(target.name) }, box: await this.#boxOf(ref) };
   }
 
   async #boxOf(ref: string | null | undefined): Promise<Box | null> {
@@ -440,5 +449,23 @@ function readControl(asked: Element) {
 
 const isDestructivePath = (url: URL) => /\/(delete|destroy|remove-account|unsubscribe)\b/i.test(url.pathname);
 
-const shortError = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).replace(/\u001b\[\d+m/g, "").split("\nCall log")[0]!.trim().slice(0, 400);
+const NETWORK: Record<string, string> = {
+  ERR_CONNECTION_REFUSED: "Nothing answered at this address. Is the app running?",
+  ERR_NAME_NOT_RESOLVED: "There is no site with this name. Is the address spelled correctly?",
+  ERR_CONNECTION_TIMED_OUT: "The site took too long to answer.",
+  ERR_INTERNET_DISCONNECTED: "This computer is not connected to the internet.",
+};
+
+/** Playwright's own message, or the plain reason when something lies on top of the control. */
+export function shortError(error: unknown): string {
+  const text = (error instanceof Error ? error.message : String(error)).replace(/\u001b\[\d+m/g, "");
+  const cover = /- (<.+) intercepts pointer events/.exec(text)?.[1];
+  if (cover) {
+    // Playwright cuts long texts short, and half a secret can't be recognized any more. So only whole tags are kept.
+    const tags = cover.replace(/(<\w[^>]*>)[^<]*/g, "$1…").replace(/<(\w+)[^>]*…[^>]*>/g, "<$1>");
+    return `Another element covers this control, so it can't be pressed: ${tags}`.slice(0, 400);
+  }
+  const network = /net::(ERR_\w+)/.exec(text)?.[1];
+  if (network && NETWORK[network]) return NETWORK[network];
+  return text.split("\nCall log")[0]!.trim().slice(0, 400);
+}

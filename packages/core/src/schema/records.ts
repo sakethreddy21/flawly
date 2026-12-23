@@ -136,12 +136,17 @@ export const Run = z.object({
   mode: z.enum(["all_flows", "selected_flows"]),
   model: z.string(),
   claudeAccess: z.enum(["api", "plan"]),
+  /** "scripted" means prepared decisions for the sample shop, so the results say nothing about Claude. Older runs have no value. */
+  ai: z.enum(["claude", "scripted"]).optional(),
+  /** A person stopped the run before all checks were done. */
+  stopped: z.boolean().optional(),
   /** At API prices. With "plan" access nothing is charged per request. */
   estimatedCostUsd: z.number(),
   actualCostUsd: z.number(),
   createdAt: z.string(),
   finishedAt: z.string(),
-  flows: z.array(Flow.pick({ id: true, name: true, startUrl: true, successCondition: true })),
+  /** The flows as they were tested. Older runs have no steps here. */
+  flows: z.array(Flow.pick({ id: true, name: true, startUrl: true, successCondition: true }).extend({ steps: z.array(z.string()).optional() })),
   results: z.array(Result),
   sessions: z.array(Session),
   issues: z.array(Issue),

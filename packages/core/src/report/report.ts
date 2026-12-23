@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PRODUCT } from "../config/product.ts";
 import type { Box, Issue, Result, Run, Session, Step } from "../schema/records.ts";
+import { headline, label, STATUS_LABEL, tone } from "../judge/summary.ts";
 import { script } from "./script.ts";
 import { styles } from "./styles.ts";
 
@@ -14,7 +15,6 @@ export function writeReport(run: Run, runDir: string): string {
 
 const esc = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const file = (path: string) => esc(path.split(/[\\/]/).map(encodeURIComponent).join("/"));
-const LABEL: Record<Result["status"], string> = { pass: "Works", flaky: "Flaky", blocked: "Broken", error: "Not checked" };
 const DEVICE = { desktop: "Desktop", mobile: "Mobile" } as const;
 
 export function renderReport(run: Run): string {
@@ -39,7 +39,7 @@ ${run.results.filter((result) => result.flowId === flow.id).map((result) => rend
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(checks)} | ${PRODUCT.name}</title><style>${styles()}</style></head><body>
 <header class="bar"><div><p class="brand">${LOGO}${PRODUCT.name}</p>
-<p class="meta"><b>${esc(run.origin)}</b> <time datetime="${run.createdAt}">${esc(run.createdAt.slice(0, 16).replace("T", " "))} UTC</time> <span>${seconds} seconds</span></p></div></header>
+<p class="meta"><b>${esc(run.origin)}</b> <time datetime="${run.createdAt}">${esc(run.createdAt.slice(0, 16).replace("T", " "))} UTC</time> <span>${seconds} seconds</span>${run.ai === "scripted" ? " <span>Decisions by a scripted demo AI</span>" : ""}</p></div></header>
 <main><div class="verdict"><div><h1>${esc(headline(run))}</h1><p>${esc(checks)}.</p></div>
 <table class="tally"><thead><tr><th></th>${devices.map((d) => `<th scope="col">${DEVICE[d]}</th>`).join("")}</tr></thead><tbody>${tally.join("")}</tbody></table></div>
 ${run.issues.map((issue) => renderIssue(issue, flowName(issue.flowId), run)).join("")}
@@ -49,22 +49,6 @@ ${run.issues.map((issue) => renderIssue(issue, flowName(issue.flowId), run)).joi
 `;
 }
 
-/** One sentence that says how the app is doing. */
-export function headline(run: Pick<Run, "flows" | "results">): string {
-  const flowsWith = (test: (result: Result) => boolean) => new Set(run.results.filter(test).map((r) => r.flowId)).size;
-  const total = run.flows.length;
-  const broken = flowsWith((r) => r.status === "blocked" && r.stoppedBy === "app");
-  if (broken) return total === 1 ? "This flow is broken" : `${broken} of ${total} flows ${broken === 1 ? "is" : "are"} broken`;
-  const unchecked = flowsWith((r) => r.status === "error" || r.status === "blocked");
-  if (unchecked) return `${unchecked} of ${total} flows could not be checked`;
-  const flaky = flowsWith((r) => r.status === "flaky");
-  if (flaky) return `${flaky} of ${total} flows ${flaky === 1 ? "is" : "are"} flaky`;
-  return total === 1 ? "This flow works" : `All ${total} flows work`;
-}
-
-/** Our own safety rules can stop a check too. That says nothing about the app, so it is not shown as broken. */
-const tone = (result: Pick<Result, "status" | "stoppedBy">): Result["status"] => (result.stoppedBy === "safety" ? "error" : result.status);
-const label = (result: Pick<Result, "status" | "stoppedBy">) => (result.stoppedBy === "safety" ? "Stopped by safety rules" : LABEL[result.status]);
 const anchor = (flowId: string, device: string) => `check-${flowId}-${device}`;
 const playerId = (session: Session) => `player-${session.id}`;
 const sessionsOf = (run: Run, result: Pick<Result, "flowId" | "device">) => run.sessions.filter((s) => s.flowId === result.flowId && s.device === result.device);
@@ -100,7 +84,7 @@ function renderStrip(result: Result, sessions: Session[]): string {
   const last = sessions.at(-1);
   return `<div class="strip" id="${esc(anchor(result.flowId, result.device))}"><div><p class="device">${DEVICE[result.device]}</p><p class="badge ${tone(result)}">${ICON[tone(result)]}${label(result)}</p>
 <p class="summary">${esc(result.summary)}</p>
-<p class="tries">${sessions.length > 1 ? sessions.map((session) => `<button type="button" data-player="${esc(playerId(session))}" data-step="1">Attempt ${session.attempt}: ${LABEL[session.status].toLowerCase()}</button>`).join("") : ""}</p></div>
+<p class="tries">${sessions.length > 1 ? sessions.map((session) => `<button type="button" data-player="${esc(playerId(session))}" data-step="1">Attempt ${session.attempt}: ${STATUS_LABEL[session.status].toLowerCase()}</button>`).join("") : ""}</p></div>
 <div class="film">${(last?.steps ?? []).filter((step) => step.screenshotPath).map((step) => `<button type="button" data-player="${esc(playerId(last!))}" data-step="${step.position}"${isTrouble(step) ? ' class="trouble"' : ""} aria-label="Step ${step.position}: ${describe(step)}">${frame(step, "")}<span class="no">${step.position}</span></button>`).join("")}</div></div>`;
 }
 

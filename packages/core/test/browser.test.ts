@@ -237,3 +237,27 @@ test.concurrent("our own refusal and a disagreement between the two AIs are not 
   expect(readdirSync(disagree.dir)).toContain("run.json");
   expect(readFileSync(join(disagree.dir, "run.json"), "utf8")).toContain("disagree");
 });
+
+test.concurrent("a secret in the element that covers a button stays out of the message", async () => {
+  const origin = await serve((_, res) => html(res, `<button>Send</button><div title="hunter2-long" style="position:fixed;inset:0">Signed in to the staging shop with the key hunter2-long, thank you</div>`));
+  const { page, use } = await open(origin, { testMode: true, secrets: new Secrets({ pw: "PW" }, { PW: "hunter2-long" }) });
+  const { outcome, message } = await use("Send");
+  expect(outcome).toBe("failed");
+  expect(message).toContain("Another element covers this control");
+  expect(message).toContain("{{pw}}");
+  expect(message).not.toContain("hunter2");
+  await page.close();
+});
+
+test.concurrent("a page that can't be photographed is still mapped", { timeout: 60_000 }, async () => {
+  const origin = await serve((req, res) => {
+    // The font never finishes loading.
+    if (req.url === "/slow.woff2") return;
+    html(res, req.url === "/" ? `<a href="/plain">Plain</a><script>onload = () => document.fonts.add(new FontFace("slow", "url(/slow.woff2)")) && (document.body.style.fontFamily = "slow")</script>` : "<p>Text");
+  });
+  const seen: string[] = [];
+  const site = await crawl(origin, () => {}, (page) => seen.push(page.path));
+  expect(site.pages.map((page) => page.path)).toEqual(["/", "/plain"]);
+  expect(seen).toContain("/plain");
+  expect(seen).not.toContain("/");
+});

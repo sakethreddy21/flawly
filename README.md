@@ -2,18 +2,38 @@
 
 Finds the flaws before your users do. AI users open your web app, discover its user flows, and test them on desktop and mobile. You write no test scripts.
 
-This is the first version: a command line tool that saves its results as local files.
+This is the first version: a web app and a command line tool that run on your computer and share the same local files.
 
-## Set up
+## Show the demo
 
-You need Node 22.18 or newer.
+You need Node 22.18 or newer. The demo costs nothing and needs no account.
+
+```sh
+npm install
+npm run demo
+```
+
+This builds the app, starts it with a sample tea shop, and opens http://localhost:4100. The first start also downloads the test browser. Then:
+
+1. Press **Find its flows** and watch the shop being explored.
+2. Press **Run 8 checks**. The report shows a checkout that fails without a message, and a search button that can't be tapped on phones.
+3. Switch a bug off under **Sample shop controls**, as if a developer had fixed it, and test again. The report says what is fixed.
+4. **Reset the demo** puts everything back before the next meeting.
+
+In the sample shop, a scripted demo AI makes the decisions, and every screen says so. The browser, the clicks and the errors are real. To test your own app, or to let Claude decide in the sample shop, connect Claude first (see below).
+
+If port 4100 is taken, the next free one is used and printed. `--port` and `--shop-port` choose them yourself: `npm run demo -- --port 4101`. `npm run demo:record` and `npm run demo:share` make a version of the demo without a server, as plain files in `apps/web/share-dist`. `npm run demo:share -- --claude-runs <folder>` adds a report by the real Claude, from the newest run in that `.flawly` folder.
+
+The app only answers this computer. It has no sign-in, so don't put it on a public server.
+
+## Use the command line
 
 ```sh
 npm install
 npx playwright install chromium
 ```
 
-Then choose how to reach Claude, with `claudeAccess` in `flawly.config.json`:
+Choose how to reach Claude, with `claudeAccess` in `flawly.config.json`:
 
 - **`"plan"`** uses your own Claude plan through [Claude Code](https://code.claude.com/docs). Sign in once with `claude` and `/login`. If the `claude` command is not on your PATH, set `CLAUDE_COMMAND` in `.env` to its full path. There is no charge per request, but it counts toward your plan's usage limits. The run stops when it sees paid extra usage, but it can only see that after a request was sent. Turn extra usage off in your Claude settings to rule it out. This is for your own local use only. Anthropic does not allow products to offer claude.ai logins to their customers. The config in this repository uses it.
 - **`"api"`** is the default and is billed per request. Run `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`. An API key can also go in a `.env` file. Copy `.env.example` to start.

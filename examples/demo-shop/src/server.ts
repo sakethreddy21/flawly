@@ -13,15 +13,23 @@ const fonts: Record<string, Buffer> = {
 };
 
 export type ShopMode = "working" | "broken";
+/** Flaws that can be switched on one by one. No page, header or script reveals them. */
+export interface ShopBugs {
+  /** The order request fails on the server and the page stays silent. */
+  checkout: boolean;
+  /** On phones, the search suggestions lie on top of the search button. */
+  phoneSearch: boolean;
+}
 export type Cart = Map<string, number>;
 
 /**
- * A small tea shop with a fake payment. In "broken" mode the order request
- * fails on the server and the page stays silent, like a real checkout bug.
+ * A small tea shop with a fake payment. "broken" mode starts it with the
+ * checkout bug. setBugs changes what is broken while the shop runs.
  */
 export async function startShop(options: { mode: ShopMode; port?: number }) {
   const carts = new Map<string, Cart>();
   const orders = new Map<string, { email: string; total: number }>();
+  let bugs: ShopBugs = { checkout: options.mode === "broken", phoneSearch: false };
 
   const server = createServer((req, res) => {
     handle(req, res).catch((error) => {
@@ -36,7 +44,7 @@ export async function startShop(options: { mode: ShopMode; port?: number }) {
     const count = [...cart.values()].reduce((sum, n) => sum + n, 0);
     const route = `${req.method} ${url.pathname}`;
 
-    if (route === "GET /") return html(res, listPage(count, url.searchParams.get("q") ?? ""));
+    if (route === "GET /") return html(res, listPage(count, url.searchParams.get("q") ?? "", bugs.phoneSearch));
     if (route === "GET /cart") return html(res, cartPage(count, cart));
     if (route === "GET /checkout") {
       return count ? html(res, checkoutPage(count, cart)) : redirect(res, "/cart");
@@ -56,7 +64,7 @@ export async function startShop(options: { mode: ShopMode; port?: number }) {
 
     if (route === "POST /api/orders") {
       const order = await readJson(req);
-      if (options.mode === "broken") {
+      if (bugs.checkout) {
         return json(res, 500, { error: "Could not save order: column \"postcode\" does not exist" });
       }
       if (!count) return json(res, 400, { error: "The cart is empty" });
@@ -98,6 +106,9 @@ export async function startShop(options: { mode: ShopMode; port?: number }) {
   return {
     url: `http://localhost:${port}`,
     orders,
+    setBugs: (next: ShopBugs) => {
+      bugs = { ...next };
+    },
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());
