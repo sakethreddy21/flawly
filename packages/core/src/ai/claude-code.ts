@@ -158,16 +158,36 @@ ${pageContent(page)}`;
   }
 }
 
+/** What each action needs. Claude sometimes fills in the other fields too. */
+const FIELDS: Record<ActionKind, { ref: boolean; value: boolean }> = {
+  goto: { ref: false, value: true },
+  click: { ref: true, value: false },
+  fill: { ref: true, value: true },
+  select: { ref: true, value: true },
+  press: { ref: true, value: true },
+  scroll: { ref: false, value: true },
+  back: { ref: false, value: false },
+  wait: { ref: false, value: false },
+  look: { ref: false, value: false },
+};
+
+/** Claude sometimes writes an empty field as the text "{null}". */
+const filled = (text: string | null) => (text === null || /^\{+\s*null\s*\}+$/i.test(text.trim()) ? null : text);
+
 function toDecision(answer: z.infer<typeof Answer>): Decision | null {
   if (answer.type === "finish") {
     return answer.reached === null ? null : { type: "finish", reached: answer.reached, summary: answer.summary ?? "" };
   }
   if (!answer.action) return null;
+  const { ref: usesRef, value: usesValue } = FIELDS[answer.action];
+  const ref = usesRef ? filled(answer.ref) : null;
+  const value = usesValue ? (filled(answer.value) ?? (answer.action === "scroll" ? "down" : null)) : null;
+  if ((usesRef && !ref) || (usesValue && value === null)) return null;
   return {
     type: "act",
     action: answer.action,
-    ref: answer.ref,
-    value: answer.value,
+    ref,
+    value,
     reasoning: answer.reasoning ?? "",
     expectation: answer.expectation ?? "",
   };

@@ -51,6 +51,16 @@ test("asks with no tools and without any pay-per-use login", async () => {
   expect(text).toContain("Expected: Added\n   Clicked, nothing changed");
 });
 
+test("empty fields written as text are not kept", async () => {
+  const next = (reply: object) =>
+    new ClaudeCodeBrain(parseSettings({}), new Budget(5), fakeCommand([answer(reply)]).path).startVisitor(task).next({ report: "Open", page: "Shop" });
+  expect(await next({ ...click, value: "{null}" })).toMatchObject({ action: "click", ref: "e1", value: null });
+  expect(await next({ ...click, action: "wait", ref: "{{null}}", value: "{{null}}" })).toMatchObject({ action: "wait", ref: null, value: null });
+  expect(await next({ ...click, action: "fill", value: "null" })).toMatchObject({ value: "null" });
+  expect(await next({ ...click, action: "fill", value: "" })).toMatchObject({ value: "" });
+  await expect(next({ ...click, ref: "{null}" })).rejects.toThrow("did not choose an action");
+});
+
 test("stops before paid extra usage", async () => {
   const fake = fakeCommand([{ type: "rate_limit_event", rate_limit_info: { status: "allowed", isUsingOverage: true } }, answer(click)]);
   const visitor = new ClaudeCodeBrain(parseSettings({}), new Budget(5), fake.path).startVisitor(task);
