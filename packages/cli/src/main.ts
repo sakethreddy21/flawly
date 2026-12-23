@@ -151,7 +151,7 @@ async function qa(args: string[], { cwd, makeBrain }: Deps): Promise<number> {
   console.log(`${flows.length} flows on ${devices.join(" and ")}, with ${settings.model}.`);
   console.log(
     settings.claudeAccess === "plan"
-      ? `This uses your Claude plan, worth about $${estimate.toFixed(2)} at API prices. It stops at $${budget.limit.toFixed(2)} worth.\n`
+      ? `This uses your Claude plan, worth about $${estimate.toFixed(2)} at API prices. Failures use more. It stops at $${budget.limit.toFixed(2)} worth.\n`
       : `Estimated AI cost: about $${estimate.toFixed(2)}. Failures cost extra. The run stops at $${budget.limit.toFixed(2)}.\n`,
   );
   const brain = await makeBrain(settings, budget);

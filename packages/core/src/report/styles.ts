@@ -39,7 +39,7 @@ a.badge{text-decoration:none}a.badge:hover{text-decoration:underline}
 .evidence li,.problem{font:13.5px/1.55 var(--mono);overflow-wrap:anywhere}.evidence li{background:var(--code);border-radius:8px;padding:10px 14px;margin-bottom:6px}
 .prompt pre{margin:0;font:13.5px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--code);border-radius:8px;padding:14px}
 .copy{margin-top:12px;border:0;background:var(--mark);color:#14171c;font-weight:700;border-radius:10px;padding:12px 22px}.copy:hover{background:#ffdd55}
-.shot{background:var(--film);color:var(--film-ink);display:grid;align-content:center;justify-items:center;gap:16px;padding:34px;border:0;text-align:left;font:inherit;min-width:0}
+.shot{background:var(--film);color:var(--film-ink);display:grid;align-content:start;justify-items:center;gap:16px;padding:34px;border:0;text-align:left;font:inherit;min-width:0}
 .shot .frame{max-height:560px}.shot .caption{color:var(--film-soft);font-size:15px}.shot .caption b{color:var(--film-ink)}
 .frame{position:relative;display:block;width:fit-content;max-width:100%}.frame img{display:block;max-width:100%;max-height:inherit;border-radius:6px}
 .ring{position:absolute;overflow:visible;color:var(--pencil);pointer-events:none}.ring path{fill:none;stroke:currentColor;stroke-width:5;stroke-linecap:round;vector-effect:non-scaling-stroke}.ring path+path{stroke-width:2.5;opacity:.7}
