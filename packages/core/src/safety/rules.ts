@@ -14,8 +14,7 @@ export interface ControlFacts {
 const RISKY = [
   /^(re-?)?order$|\b(re-?)?order (now|again|this|it)\b/i,
   /\b(place|confirm|submit|complete|finish|finali[sz]e) (my |your |the |a )?(order|purchase|payment|booking|checkout|bid|bet)\b/i,
-  /\b(pay|buy|purchase|donate|checkout now|book now|reserve now|transfer|withdraw|refund)\b/i,
-  /^upgrade$|\bupgrade (to|now|my|your|plan|account)\b/i,
+  /\b(pay|buy|purchase|donate|checkout now|book now|reserve now|transfer|withdraw|refund|upgrade)\b/i,
   /\b(start|activate|renew) (my |your |the |a |free )*(subscription|trial|plan|membership)\b/i,
   /\b(delete|erase|destroy|wipe|deactivate|terminate|revoke)\b/i,
   /\b(reset|clear|empty|drop) (my |your |the |all )*(everything|database|data|account|history|workspace|password)\b/i,
@@ -28,7 +27,7 @@ const RISKY = [
 const REMOVE = /\b(remove|entfernen)\b/i;
 const FROM_CART = /\bfrom (my |your |the )?(cart|bag|basket)\b|aus dem warenkorb|^\s*(remove item|artikel entfernen)\s*$/i;
 /** Pages about a risky thing are not the thing itself. */
-const ABOUT = /\b(refund|return|payment|purchase|cancellation|upgrade) (policy|policies|info|information|guide|history|methods|options|terms)\b/gi;
+const ABOUT = /\b(refund|return|purchase|cancellation|upgrade) (policy|policies|info|information|guide|history|methods|options|terms)\b/gi;
 const ADD_TO_CART = /\badd to (cart|bag|basket)\b|in den warenkorb/gi;
 
 export function isRiskyName(name: string): boolean {

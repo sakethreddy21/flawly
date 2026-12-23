@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { chromium, devices, type Browser, type BrowserContext, type ElementHandle, type Frame, type Page, type Request } from "playwright";
 import type { ActionKind, Box, DeviceName, Target } from "../schema/records.ts";
-import { sameOrigin, sameSite, whyRisky, type ControlFacts } from "../safety/rules.ts";
+import { isRiskyName, sameOrigin, sameSite, whyRisky, type ControlFacts } from "../safety/rules.ts";
 import type { Secrets } from "../safety/secrets.ts";
 import { describeRef, findTarget, outlineChanges, pagePrint, readBoxes, shorten, withoutRefs } from "./snapshot.ts";
 
@@ -254,7 +254,7 @@ export class VisitorPage {
       found.push(await focused.evaluate(readControl));
       frame = await focused.contentFrame();
     }
-    return found.map((facts) => ({ role, name, submits: facts.inForm && facts.inPostForm, submitLabel: facts.submitLabel, paymentForm: facts.paymentForm }));
+    return found.map((facts) => ({ role, name, submits: facts.inForm && (facts.inPostForm || isRiskyName(facts.submitLabel)), submitLabel: facts.submitLabel, paymentForm: facts.paymentForm }));
   }
 
   async act(action: Action): Promise<ActionResult> {

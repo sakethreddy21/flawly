@@ -91,13 +91,14 @@ test.concurrent("without test mode, risky actions are refused however they are b
 <div onclick="fetch('/nested',{method:'POST'})"><span>Delete account</span></div>
 <form method="post" action="/form"><input aria-label="Card" autocomplete="cc-number"><button>Continue</button></form>
 <iframe srcdoc="<form method=post action=/frame><input aria-label='Frame card' autocomplete=cc-number><button>Next</button></form>"></iframe>
+<form method="post" action="/invite"><input type="search" aria-label="Person"><button>Invite people</button></form>
 <div id="host"></div><form action="/search"><input aria-label="Find"></form>
 <script>host.attachShadow({mode:'open'}).innerHTML='<form method=post action=/shadow><input aria-label="Shadow card" autocomplete=cc-number><button>More</button></form>'</script>`);
   });
   const { page, use } = await open(origin);
   for (const name of ["Pay now", "Delete account", "Continue"]) expect(await use(name), name).toMatchObject({ outcome: "refused" });
   for (const value of ["Enter", "\n", "\r", "NumpadEnter"]) expect(await use("Card", { kind: "press", value }), JSON.stringify(value)).toMatchObject({ outcome: "refused" });
-  for (const name of ["Frame card", "Shadow card"]) expect(await use(name, { kind: "press", value: "Enter" }), name).toMatchObject({ outcome: "refused" });
+  for (const name of ["Frame card", "Shadow card", "Person"]) expect(await use(name, { kind: "press", value: "Enter" }), name).toMatchObject({ outcome: "refused" });
   // The heading cannot take the focus, so Enter would go to the card field.
   await use("Card");
   expect(await use("Pay", { kind: "press", value: "Enter" })).toMatchObject({ outcome: "refused" });

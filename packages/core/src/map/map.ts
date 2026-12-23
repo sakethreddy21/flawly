@@ -75,14 +75,19 @@ export async function crawl(
       let pressed = 0;
       for (const name of buttons) {
         if (pressed >= MAX_PRESSES) break;
-        const fresh = await open(path);
-        const ref = fresh && parseSnapshot(fresh.outline).find((n) => n.role === "button" && n.name === name)?.ref;
-        if (!ref || !mayPressWhileMapping(await page.inspect(ref))) continue;
-        pressed++;
-        const result = await page.act({ kind: "click", ref });
-        const after = await page.view();
-        entry.tried.push(`"${name}": ${result.message}${new URL(after.url).pathname !== new URL(fresh.url).pathname ? ` and opened ${new URL(after.url).pathname}` : ""}`);
-        await collectLinks();
+        // One button that leads nowhere must not end the whole crawl.
+        try {
+          const fresh = await open(path);
+          const ref = fresh && parseSnapshot(fresh.outline).find((n) => n.role === "button" && n.name === name)?.ref;
+          if (!ref || !mayPressWhileMapping(await page.inspect(ref))) continue;
+          pressed++;
+          const result = await page.act({ kind: "click", ref });
+          const after = await page.view();
+          entry.tried.push(`"${name}": ${result.message}${new URL(after.url).pathname !== new URL(fresh.url).pathname ? ` and opened ${new URL(after.url).pathname}` : ""}`);
+          await collectLinks();
+        } catch (error) {
+          entry.tried.push(`"${name}": the page stopped responding (${(error as Error).message.split("\n")[0]})`);
+        }
       }
     };
 
