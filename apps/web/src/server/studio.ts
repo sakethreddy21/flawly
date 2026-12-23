@@ -189,16 +189,20 @@ export class Studio {
       const folder = join(this.#store.root, "apps", id, "pages");
       mkdirSync(folder, { recursive: true });
       const pictures = new Map<string, string>();
-      const site = await crawl(start.href, undefined, ({ path, title, screenshot }) => {
+      const checkStop = () => {
         if (job.controller.signal.aborted) throw new UserError("Mapping was stopped.");
+      };
+      const site = await crawl(start.href, checkStop, ({ path, title, screenshot }) => {
+        checkStop();
         const name = pictures.get(path) ?? `${String(pictures.size + 1).padStart(2, "0")}.jpg`;
         pictures.set(path, name);
         writeFileSync(join(folder, name), screenshot);
         emit({ type: "page", path, title, picture: `/api/apps/${id}/files/pages/${name}?t=${Date.now()}` });
       });
+      checkStop();
       emit({ type: "naming" });
       const found = await findFlows(brain, site);
-      if (job.controller.signal.aborted) throw new UserError("Mapping was stopped.");
+      checkStop();
       const existing = this.#store.readFlows(start.origin);
       const file = mergeFlows(existing, start.origin, found);
       if (sample) file.app.name = SAMPLE_NAME;

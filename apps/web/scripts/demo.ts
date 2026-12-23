@@ -32,17 +32,18 @@ const isDemo = (port: number) =>
 async function choosePort(option: "port" | "shop-port", usual: number): Promise<string> {
   const asked = values[option];
   const candidates = asked ? [Number(asked)] : Array.from({ length: 20 }, (_, more) => usual + more);
-  for (const port of candidates) {
-    if (await free(port)) return String(port);
-    if (option === "port" && (await isDemo(port))) {
-      // Two copies would write to the same data folder.
-      console.log(`The demo is already running: http://localhost:${port}`);
-      openPage(`http://localhost:${port}`);
-      process.exit(0);
-    }
-  }
+  for (const port of candidates) if (await free(port)) return String(port);
   console.error(asked ? `Port ${asked} is already in use. Leave out --${option}, and a free port is chosen.` : `No port from ${usual} to ${usual + 19} is free. Choose one: npm run demo -- --${option} <number>`);
   process.exit(1);
+}
+// Two copies would write to the same data folder, so a running demo is opened instead. With a data folder of its own, a second one is fine.
+const usualPorts = Array.from({ length: 20 }, (_, more) => 4100 + more);
+const running = process.env.FLAWLY_HOME ? [] : await Promise.all([...new Set([Number(values.port ?? 4100), ...usualPorts])].map(async (port) => ((await isDemo(port)) ? port : null)));
+const demo = running.find((port) => port !== null);
+if (demo) {
+  console.log(`The demo is already running: http://localhost:${demo}`);
+  openPage(`http://localhost:${demo}`);
+  process.exit(0);
 }
 const port = await choosePort("port", 4100);
 const shopPort = await choosePort("shop-port", 4180);

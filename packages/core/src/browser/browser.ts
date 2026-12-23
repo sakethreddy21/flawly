@@ -347,7 +347,11 @@ const NETWORK: Record<string, string> = {
 export function shortError(error: unknown): string {
   const text = (error instanceof Error ? error.message : String(error)).replace(/\u001b\[\d+m/g, "");
   const cover = /- (<.+) intercepts pointer events/.exec(text)?.[1];
-  if (cover) return `Another element covers this control, so it can't be pressed: ${cover}`.slice(0, 400);
+  if (cover) {
+    // Playwright cuts long texts short, and half a secret can't be recognized any more. So only whole tags are kept.
+    const tags = cover.replace(/(<\w[^>]*>)[^<]*/g, "$1…").replace(/<(\w+)[^>]*…[^>]*>/g, "<$1>");
+    return `Another element covers this control, so it can't be pressed: ${tags}`.slice(0, 400);
+  }
   const network = /net::(ERR_\w+)/.exec(text)?.[1];
   if (network && NETWORK[network]) return NETWORK[network];
   return text.split("\nCall log")[0]!.trim().slice(0, 400);

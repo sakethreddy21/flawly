@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 test("a secret in the element that covers a button stays out of the message", { timeout: 30_000 }, async () => {
-  const origin = await serve({ "/": '<title>A</title><button>Send</button><div title="hunter2-long" style="position:fixed;inset:0">Cover</div>' });
+  const origin = await serve({ "/": '<title>A</title><button>Send</button><div title="hunter2-long" style="position:fixed;inset:0">Signed in to the staging shop with the key hunter2-long, thank you</div>' });
   const browser = await launchBrowser();
   try {
     const page = await VisitorPage.open(browser, { origin, device: "desktop", testMode: true, secrets: new Secrets({ pw: "PW" }, { PW: "hunter2-long" }) });
