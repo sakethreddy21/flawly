@@ -33,6 +33,8 @@ export interface Overview {
   sample: { appId: string; origin: string; bugs: Bugs };
   /** The one map or run that is going on now. */
   job: { id: string; kind: "map" | "run"; name: string } | null;
+  /** A finished run by the real Claude, to show next to the scripted demo. */
+  example?: { runId: string; createdAt: string; headline: string; picture: string };
 }
 
 export interface AppSummary {
@@ -87,7 +89,7 @@ export interface RunRequest {
 
 export type RunView =
   | { state: "running"; appId: string; appName: string }
-  | { state: "done"; appId: string; appName: string; run: Run; previous: Run | null; canWatch: boolean };
+  | { state: "done"; appId: string; appName: string; run: Run; previous: Run | null; canWatch: boolean; example?: true };
 
 export type FlowChange = Partial<Pick<Flow, "name" | "startUrl" | "steps" | "successCondition">> & { deleted?: boolean; original?: true };
 

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, type FormEvent } from "react";
 import { PRODUCT } from "@flawly/core/product";
-import type { AppSummary, ClaudeAccess } from "../lib/api.ts";
+import type { AppSummary, ClaudeAccess, Overview } from "../lib/api.ts";
 import { Link, messageOf, useLoad, useRefresh, useShell } from "./context.tsx";
 import { Badge, ErrorNote, Page, plural, Trouble, When } from "./parts.tsx";
 
@@ -45,9 +45,10 @@ export function HomeScreen() {
         </div>
       </section>
       <main>
-        <h2>Your apps</h2>
+        <h2>{data?.example ? "The sample shop" : "Your apps"}</h2>
         <ul className="apps">
           {data?.apps.map((app) => <AppCard key={app.id} app={app} busy={busy} onMap={() => void map(app.origin, "scripted", true)} />)}
+          {data?.example && <ExampleCard example={data.example} />}
         </ul>
       </main>
     </Page>
@@ -116,6 +117,30 @@ function AppCard({ app, busy, onMap }: { app: AppSummary; busy: boolean; onMap: 
     </li>
   );
 }
+
+/** A saved report by the real Claude, because the demo beside it is scripted. */
+const ExampleCard = ({ example }: { example: NonNullable<Overview["example"]> }) => (
+  <li className="app-card">
+    <div className="picture">
+      <img src={example.picture} alt="" />
+    </div>
+    <div className="text">
+      <h3>
+        <Link to={{ screen: "run", id: example.runId }}>What Claude found</Link>
+      </h3>
+      <p className="soft">A report from a real run. Claude tested the same shop after its checkout was broken on purpose</p>
+      <p className="last">
+        <Badge result={{ status: "blocked", stoppedBy: null }}>{example.headline}</Badge>
+        <span className="soft">
+          <When at={example.createdAt} />
+        </span>
+      </p>
+      <Link to={{ screen: "run", id: example.runId }} className="button quiet">
+        Read the report
+      </Link>
+    </div>
+  </li>
+);
 
 /** Kept while the app is open, so that a typing mistake can be corrected after it failed. */
 let lastAddress = "";

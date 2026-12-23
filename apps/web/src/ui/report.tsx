@@ -12,7 +12,7 @@ const OUTCOME = { changed: "", no_change: "Nothing visible changed", failed: "Fa
 type Open = { session: Session; position: number } | null;
 
 export function Report({ view, onWatch }: { view: Extract<RunView, { state: "done" }>; onWatch: () => void }) {
-  const { run, previous, appId, canWatch } = view;
+  const { run, previous, appId, canWatch, example } = view;
   const [open, setOpen] = useState<Open>(null);
   const devices = [...new Set(run.results.map((result) => result.device))];
   const flowName = (id: string) => run.flows.find((flow) => flow.id === id)?.name ?? id;
@@ -26,10 +26,11 @@ export function Report({ view, onWatch }: { view: Extract<RunView, { state: "don
       <div className="verdict">
         <div>
           {run.ai === "scripted" && <ScriptedTag ai="scripted" />}
+          {example && <span className="tag">Real run by Claude</span>}
           <h1>{headline(run)}</h1>
           <p>
             {passed} of {run.results.length} checks passed in {plural(seconds, "second")}, <When at={run.createdAt} />.{" "}
-            {run.ai === "scripted" ? "" : run.claudeAccess === "plan" ? `Used your Claude plan, worth about ${dollars(run.actualCostUsd)} at API prices.` : `AI cost: ${dollars(run.actualCostUsd)}.`}
+            {run.ai === "scripted" ? "" : example ? `Claude’s work was worth about ${dollars(run.actualCostUsd)} at API prices.` : run.claudeAccess === "plan" ? `Used your Claude plan, worth about ${dollars(run.actualCostUsd)} at API prices.` : `AI cost: ${dollars(run.actualCostUsd)}.`}
           </p>
           {changes && (changes.fixed.length > 0 || changes.broke.length > 0) && (
             <ul className="changes" aria-label="Since the last run">
@@ -38,8 +39,8 @@ export function Report({ view, onWatch }: { view: Extract<RunView, { state: "don
             </ul>
           )}
           <p className="verdict-actions">
-            <Link to={{ screen: "app", id: appId }} className="button">
-              Test again
+            <Link to={example ? { screen: "home" } : { screen: "app", id: appId }} className="button">
+              {example ? "Back to the demo" : "Test again"}
             </Link>
             {canWatch && (
               <button type="button" className="button quiet" onClick={onWatch}>
@@ -73,6 +74,11 @@ export function Report({ view, onWatch }: { view: Extract<RunView, { state: "don
         </table>
       </div>
       <WhoDecides ai={run.ai ?? "claude"} />
+      {example && (
+        <p className="honest">
+          <b>Real run by Claude.</b> Earlier, Claude found these flows and got through all of them by itself. Then the checkout was broken on purpose, and this run repeated the steps that had worked. Where a step failed, Claude took over, tried the flow again from the start and explained the problem.
+        </p>
+      )}
 
       {run.issues.map((issue) => (
         <IssueCard key={issue.id} issue={issue} flow={flowName(issue.flowId)} run={run} onOpen={show} />
@@ -145,7 +151,7 @@ function IssueCard({ issue, flow, run, onOpen }: { issue: Issue; flow: string; r
         )}
         <div className="prompt">
           <h3>Fix prompt for your coding tool</h3>
-          <pre>{issue.fixPrompt}</pre>
+          <pre tabIndex={0}>{issue.fixPrompt}</pre>
           <CopyButton text={issue.fixPrompt}>Copy fix prompt</CopyButton>
         </div>
       </div>

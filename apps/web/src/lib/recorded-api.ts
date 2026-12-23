@@ -19,6 +19,8 @@ export interface Recording {
   mapEvents: (Timed<Exclude<MapEvent, { type: "page" }>> | Timed<Extract<MapEvent, { type: "page" }>>)[];
   flows: AppFlow[];
   checks: Record<string, Partial<Record<Variant, CheckRecording>>>;
+  /** What the real Claude found in the same shop, if the recording has it. */
+  example?: { run: Run; previous: Run | null; picture: string };
 }
 
 /** A run is remembered as the list of recorded checks it is made of. */
@@ -225,6 +227,9 @@ export function recordedApi(recording: Recording): Api {
         apps: [app()],
         sample: { appId: APP_ID, origin: recording.origin, bugs: state.bugs },
         job: id && job ? { id, kind: job.events[0]?.type === "map" ? "map" : "run", name: recording.name } : null,
+        ...(recording.example && {
+          example: { runId: recording.example.run.id, createdAt: recording.example.run.createdAt, headline: headline(recording.example.run), picture: recording.example.picture },
+        }),
       };
     },
     app: async (id) => {
@@ -296,6 +301,8 @@ export function recordedApi(recording: Recording): Api {
     stop: async () => stopLive?.(),
 
     run: async (id) => {
+      const { example } = recording;
+      if (example && id === example.run.id) return { state: "done", appId: APP_ID, appName: recording.name, run: example.run, previous: example.previous, canWatch: false, example: true };
       const job = live.get(id);
       if (job && !job.done) return { state: "running", appId: APP_ID, appName: recording.name };
       const index = state.runs.findIndex((plan) => plan.id === id);

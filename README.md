@@ -22,7 +22,7 @@ This builds the app, starts it with a sample tea shop, and opens http://localhos
 
 In the sample shop, a scripted demo AI makes the decisions, and every screen says so. The browser, the clicks and the errors are real. To test your own app, or to let Claude decide in the sample shop, connect Claude first (see below).
 
-`npm run demo -- --port 4101 --shop-port 4181` uses other ports. `npm run demo:record` and `npm run demo:share` make a version of the demo without a server, as plain files in `apps/web/share-dist`.
+`npm run demo -- --port 4101 --shop-port 4181` uses other ports. `npm run demo:record` and `npm run demo:share` make a version of the demo without a server, as plain files in `apps/web/share-dist`. `npm run demo:share -- --claude-runs <folder>` adds a report by the real Claude, from the newest run in that `.flawly` folder.
 
 The app only answers this computer. It has no sign-in, so don't put it on a public server.
 

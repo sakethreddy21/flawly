@@ -18,7 +18,7 @@ export function RunScreen({ id }: { id: string }) {
 
   const crumbs = (
     <>
-      <Link to={{ screen: "app", id: data.appId }}>{data.appName}</Link>
+      {data.state === "done" && data.example ? <span>{data.appName}</span> : <Link to={{ screen: "app", id: data.appId }}>{data.appName}</Link>}
       <span>{data.state === "done" ? "Report" : "Live run"}</span>
     </>
   );
