@@ -31,7 +31,7 @@ export function headline(run: Pick<Run, "flows" | "results" | "stopped">): strin
   if (unchecked) return `${unchecked} of ${total} flows could not be checked`;
   const flaky = flowsWith((r) => r.status === "flaky");
   if (flaky) return `${flaky} of ${total} flows ${flaky === 1 ? "is" : "are"} flaky`;
-  return total === 1 ? "This flow works" : `All ${total} flows work`;
+  return total === 1 ? "This flow works" : `All ${total} tested flows work`;
 }
 
 export const STATUS_LABEL: Record<Result["status"], string> = { pass: "Works", flaky: "Flaky", blocked: "Broken", error: "Not checked" };

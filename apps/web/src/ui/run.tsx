@@ -8,7 +8,7 @@ import { Report } from "./report.tsx";
 
 /** One address for a run: live while it is going on, the report once it is done. */
 export function RunScreen({ id }: { id: string }) {
-  const { api } = useShell();
+  const { api, go } = useShell();
   const { data, error, reload } = useLoad(() => api.run(id), id);
   const [saved, setSaved] = useState<Timed<JobEvent>[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -30,6 +30,8 @@ export function RunScreen({ id }: { id: string }) {
           {...(saved && { saved })}
           onEnd={(failure) => {
             if (saved) return setSaved(null);
+            // The recording has no report for a run that was stopped.
+            if (failure && api.recorded) return go({ screen: "app", id: data.appId });
             setProblem(failure);
             void reload();
           }}

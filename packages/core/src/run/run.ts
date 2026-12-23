@@ -42,7 +42,7 @@ export async function runFlows(input: RunInput): Promise<Run> {
   mkdirSync(runDir, { recursive: true });
 
   const jobs = input.flows.flatMap((flow) => input.devices.map((device) => ({ flow, device })));
-  const flows = input.flows.map(({ id, name, startUrl, successCondition }) => ({ id, name, startUrl, successCondition }));
+  const flows = input.flows.map(({ id, name, startUrl, steps, successCondition }) => ({ id, name, startUrl, steps, successCondition }));
   input.onEvent?.({
     type: "run",
     runId: id,
@@ -126,6 +126,9 @@ export function summarize(flowId: string, device: DeviceName, sessions: Session[
   if (!last) return { flowId, device, status: "error", stoppedBy: null, summary: stopped ?? "This check did not start." };
   const { stoppedBy, summary } = last;
   const failedBefore = sessions.some((session) => session.status === "blocked");
+  if (stopped && failedBefore && stoppedBy !== "safety" && (sessions.length === 1 || last.status === "error")) {
+    return { flowId, device, status: "error", stoppedBy: null, summary: "It failed once, but the run stopped before the second try could confirm it." };
+  }
   if (last.status === "pass" && failedBefore) {
     return { flowId, device, status: "flaky", stoppedBy: null, summary: "Failed once, then passed on the retry." };
   }

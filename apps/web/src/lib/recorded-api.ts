@@ -178,7 +178,7 @@ export function recordedApi(recording: Recording): Api {
     allFlows: state.flows.map((flow) => {
       const latest: AppFlow["latest"] = {};
       for (const plan of state.runs) {
-        for (const check of plan.checks) if (check.flowId === flow.id) latest[check.device] = { ...partOf(check).result, runId: plan.id };
+        for (const check of plan.checks) if (check.flowId === flow.id && isPrepared(flow)) latest[check.device] = { ...partOf(check).result, runId: plan.id };
       }
       return { ...recording.flows.find((original) => original.id === flow.id)!, ...flow, latest, prepared: isPrepared(flow), status: flow.saved.length ? "proven" : "unproven" };
     }),
@@ -206,6 +206,11 @@ export function recordedApi(recording: Recording): Api {
   /** A run also ends when nobody watches it. */
   const sweep = () => {
     for (const [id, job] of live) if (performance.now() - job.startedAt > (job.events.at(-1)?.at ?? 0) + 500) finish(id);
+  };
+
+  const refuseWhileLive = () => {
+    sweep();
+    if ([...live.values()].some((job) => !job.done)) throw new Error("Wait until the current run is finished before you change or reset the sample shop.");
   };
 
   // Whatever was playing before a reload is over now.
@@ -317,10 +322,13 @@ export function recordedApi(recording: Recording): Api {
       save();
     },
     setBugs: async (bugs) => {
+      refuseWhileLive();
       state.bugs = bugs;
       save();
     },
     resetDemo: async () => {
+      refuseWhileLive();
+      live.clear();
       state = fresh();
       save();
     },

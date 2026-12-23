@@ -91,7 +91,8 @@ test("edits, deletes and restores a flow, and forgets saved steps when the goal 
   studio.updateFlow(appId, flow().id, { name: "Read" });
   expect(flow()).toMatchObject({ name: "Read", saved: ["desktop"] });
   studio.updateFlow(appId, flow().id, { successCondition: "something else" });
-  expect(flow().saved).toEqual([]);
+  // Neither the saved steps nor the old result count for the new goal.
+  expect(flow()).toMatchObject({ saved: [], latest: {} });
   studio.updateFlow(appId, flow().id, { deleted: true });
   expect(studio.app(appId).flows).toBe(3);
   await expect(studio.startRun({ appId, flowIds: ["read-about-a-tea"], devices: ["desktop"], ai: "scripted", replay: true })).rejects.toThrow(/at least one flow/);
@@ -100,7 +101,7 @@ test("edits, deletes and restores a flow, and forgets saved steps when the goal 
   expect(flow().prepared).toBe(false);
   await expect(studio.startRun({ appId, flowIds: ["read-about-a-tea"], devices: ["desktop"], ai: "scripted", replay: true })).rejects.toThrow(/original flows/);
   studio.updateFlow(appId, flow().id, { original: true });
-  expect(flow()).toMatchObject({ prepared: true, name: "Read about a tea" });
+  expect(flow()).toMatchObject({ prepared: true, name: "Read about a tea", latest: { desktop: { status: "pass" } } });
   studio.updateFlow(appId, flow().id, { deleted: true });
   studio.updateFlow(appId, flow().id, { deleted: false });
   expect(studio.app(appId).flows).toBe(4);

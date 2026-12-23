@@ -136,7 +136,8 @@ export const Run = z.object({
   actualCostUsd: z.number(),
   createdAt: z.string(),
   finishedAt: z.string(),
-  flows: z.array(Flow.pick({ id: true, name: true, startUrl: true, successCondition: true })),
+  /** The flows as they were tested. Older runs have no steps here. */
+  flows: z.array(Flow.pick({ id: true, name: true, startUrl: true, successCondition: true }).extend({ steps: z.array(z.string()).optional() })),
   results: z.array(Result),
   sessions: z.array(Session),
   issues: z.array(Issue),

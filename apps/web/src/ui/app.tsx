@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { DeviceName } from "@flawly/core";
 import type { Ai, AppDetail, AppFlow, Bugs, ClaudeAccess } from "../lib/api.ts";
 import { DEVICE } from "../lib/live.ts";
-import { Link, messageOf, useLoad, useShell } from "./context.tsx";
+import { Link, messageOf, useLoad, useRefresh, useShell } from "./context.tsx";
 import { Badge, dollars, ErrorNote, Page, plural, Trouble, When } from "./parts.tsx";
 
 const DEVICES: DeviceName[] = ["desktop", "mobile"];
@@ -11,6 +11,7 @@ const DEVICES: DeviceName[] = ["desktop", "mobile"];
 export function AppScreen({ id }: { id: string }) {
   const { api, go } = useShell();
   const { data: app, error, reload } = useLoad(() => api.app(id), id);
+  useRefresh(!!app?.job, reload);
   const [picked, setAi] = useState<Ai | null>(null);
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [problem, setProblem] = useState<string | null>(null);
@@ -72,7 +73,7 @@ export function AppScreen({ id }: { id: string }) {
                   />
                 ))}
               </ul>
-              {active.length === 0 && <p className="soft">There are no flows. Restore one below, or look for flows again.</p>}
+              {active.length === 0 && <p className="soft">There are no flows to test. Restore one below.</p>}
               {deleted.length > 0 && (
                 <details className="deleted">
                   <summary>{plural(deleted.length, "deleted flow")}</summary>

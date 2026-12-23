@@ -9,6 +9,7 @@ import { Page, plural, ScriptedTag, Trouble, WhoDecides } from "./parts.tsx";
 export function MapScreen({ id }: { id: string }) {
   const { api } = useShell();
   const [map, setMap] = useState<LiveMap | null>(null);
+  const [stopped, setStopped] = useState(false);
   const [end, setEnd] = useState<{ error: string | null } | null>(null);
 
   useEffect(() => {
@@ -24,6 +25,7 @@ export function MapScreen({ id }: { id: string }) {
     }
   }, [api, id]);
 
+  if (stopped && end?.error) return <Page><Trouble title="Stopped" message="No flows were saved." /></Page>;
   if (end?.error) return <Page><Trouble message={end.error} back="Change the address" /></Page>;
   const shown = map?.pages[map.at];
   const origin = map ? new URL(map.origin).host : "";
@@ -47,8 +49,11 @@ export function MapScreen({ id }: { id: string }) {
               Choose what to test
             </Link>
           ) : (
-            <button type="button" className="button dark" onClick={() => void api.stop(id)}>
-              Stop
+            <button type="button" className="button dark" disabled={stopped} onClick={() => {
+              setStopped(true);
+              void api.stop(id);
+            }}>
+              {stopped ? "Stopping…" : "Stop"}
             </button>
           )}
         </div>

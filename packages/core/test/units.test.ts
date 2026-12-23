@@ -136,7 +136,7 @@ test("the report says how the app is doing, and does not blame it for our safety
   const good = result("pass", null, "search");
   expect(headline({ flows, results: [result("blocked", "app"), good] })).toBe("1 of 2 flows is broken");
   expect(headline({ flows, results: [result("blocked", "safety"), good] })).toBe("1 of 2 flows could not be checked");
-  expect(headline({ flows, results: [result("pass", null), good] })).toBe("All 2 flows work");
+  expect(headline({ flows, results: [result("pass", null), good] })).toBe("All 2 tested flows work");
 });
 
 test("page text cannot close its own wrapper", () => {
@@ -183,4 +183,12 @@ test("early stops are errors, and schema failures are asked again", async () => 
   ]);
   expect(await new ClaudeBrain(parseSettings({}), new Budget(5), second.client).proposeFlows(site)).toEqual([]);
   expect(second.requests[0].output_config.format.schema.additionalProperties).toBe(false);
+});
+
+test("a failure that was never confirmed by a second try is not reported as a flaw", () => {
+  const failed = { status: "blocked", stoppedBy: "app", summary: "No confirmation" } as Session;
+  const cut = { status: "error", stoppedBy: null, summary: "Stopped" } as Session;
+  expect(summarize("buy", "desktop", [failed], "Stopped").status).toBe("error");
+  expect(summarize("buy", "desktop", [failed, cut], "Stopped").summary).toMatch(/failed once/);
+  expect(summarize("buy", "desktop", [failed, failed], "Stopped").status).toBe("blocked");
 });

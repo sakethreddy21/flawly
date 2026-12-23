@@ -2,12 +2,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { PRODUCT } from "@flawly/core/product";
 import type { AppSummary, ClaudeAccess } from "../lib/api.ts";
-import { Link, messageOf, useLoad, useShell } from "./context.tsx";
+import { Link, messageOf, useLoad, useRefresh, useShell } from "./context.tsx";
 import { Badge, ErrorNote, Page, plural, Trouble, When } from "./parts.tsx";
 
 export function HomeScreen() {
   const { api, go } = useShell();
-  const { data, error } = useLoad(api.overview, "home");
+  const { data, error, reload } = useLoad(api.overview, "home");
+  useRefresh(!!data?.job, reload);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 

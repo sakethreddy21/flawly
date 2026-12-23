@@ -52,4 +52,13 @@ export function useLoad<T>(load: () => Promise<T>, key: string): { data: T | nul
   return { data: current.data, error: current.error, reload };
 }
 
+/** Looks again every moment while something is going on, so that the screen notices when it ends. */
+export function useRefresh(active: boolean, reload: () => Promise<void>) {
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => void reload(), 1_500);
+    return () => clearInterval(timer);
+  }, [active, reload]);
+}
+
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

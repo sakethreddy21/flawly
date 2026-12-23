@@ -15,7 +15,7 @@ await build({
   entryPoints: { app: join(web, "share/main.tsx") },
   outdir: out,
   bundle: true,
-  format: "esm",
+  format: "iife",
   jsx: "automatic",
   target: "es2022",
   minify: true,

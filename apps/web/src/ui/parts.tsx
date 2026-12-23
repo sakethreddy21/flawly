@@ -85,9 +85,9 @@ export const ErrorNote = ({ children }: { children: ReactNode }) => (
 );
 
 /** For whole-screen problems, with a way out. */
-export const Trouble = ({ message, back = "Back to all apps" }: { message: string; back?: string }) => (
+export const Trouble = ({ message, title = "That didn’t work", back = "Back to all apps" }: { message: string; title?: string; back?: string }) => (
   <main className="trouble-page">
-    <h1>That didn’t work</h1>
+    <h1>{title}</h1>
     <p>{message}</p>
     <Link to={{ screen: "home" }} className="button">
       {back}

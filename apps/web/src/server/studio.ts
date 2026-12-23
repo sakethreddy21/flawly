@@ -18,6 +18,7 @@ import {
   Store,
   writeReport,
   type Brain,
+  type Flow,
   type FlowsFile,
   type Run,
   type Settings,
@@ -107,18 +108,22 @@ export class Studio {
     const settings = this.#settings();
     const job = this.#activeJob();
     const runs = this.#runs().filter((run) => run.origin === file.app.origin);
-    const latest = (flowId: string, device: "desktop" | "mobile") => {
+    const latest = (flow: Flow, device: "desktop" | "mobile") => {
       for (const run of runs) {
         if (run.stopped) continue;
-        const result = run.results.find((candidate) => candidate.flowId === flowId && candidate.device === device);
+        // A result for an older version of the flow says nothing about this one.
+        const tested = run.flows.find((candidate) => candidate.id === flow.id);
+        if (tested && goalOf({ ...tested, steps: tested.steps ?? flow.steps }) !== goalOf(flow)) continue;
+        const result = run.results.find((candidate) => candidate.flowId === flow.id && candidate.device === device);
         if (result) return { ...result, runId: run.id };
       }
       return undefined;
     };
     return {
       ...this.#summary(file, runs),
-      allFlows: file.flows.map(({ replaySteps, ...flow }) => {
-        const [desktop, mobile] = [latest(flow.id, "desktop"), latest(flow.id, "mobile")];
+      allFlows: file.flows.map((full) => {
+        const { replaySteps, ...flow } = full;
+        const [desktop, mobile] = [latest(full, "desktop"), latest(full, "mobile")];
         return {
           ...flow,
           saved: Object.keys(replaySteps) as ("desktop" | "mobile")[],

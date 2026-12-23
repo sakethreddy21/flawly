@@ -53,7 +53,7 @@ main>h2{margin:44px 0 18px;font-size:28px}
 .section-head{display:flex;gap:4px 14px;align-items:baseline;flex-wrap:wrap;margin-bottom:14px}
 .flows>ul{background:var(--panel);border-radius:20px;overflow:hidden}
 .flow-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;padding:22px 26px}.flow-row+.flow-row{border-top:1px solid var(--line)}.flow-row>input{margin-top:6px}
-.flow-row label{font-size:20px;font-weight:700;letter-spacing:-.01em;cursor:pointer}.flow-row .what>ol{display:flex;flex-wrap:wrap;margin:4px 0 6px}.flow-row .what>ol li:not(:last-child)::after{content:"→";margin:0 9px;color:#818a95}
+.flow-row .what{min-width:0;overflow-wrap:anywhere}.flow-row label{font-size:20px;font-weight:700;letter-spacing:-.01em;cursor:pointer}.flow-row .what>ol{display:flex;flex-wrap:wrap;margin:4px 0 6px}.flow-row .what>ol li:not(:last-child)::after{content:"→";margin:0 9px;color:#818a95}
 .row-actions{display:flex;gap:18px;flex-wrap:wrap;margin-top:8px}
 .latest{display:grid;gap:4px;align-content:start;min-width:148px;font-size:15px}.latest div{display:flex;justify-content:space-between;gap:16px}.latest dt{color:var(--soft)}.latest a{text-decoration:none}.latest a:hover{text-decoration:underline}.latest>p{text-align:right}
 .flow-row.editing{display:block;background:#fffbe6}.flow-row form{display:grid;gap:14px}.flow-row form label{font-size:15px;cursor:default;letter-spacing:0;display:grid;gap:5px}.flow-row form input,.flow-row form textarea{font-weight:400;font-size:16px}
@@ -130,5 +130,14 @@ dialog{height:94vh}dialog[open]{grid-template-columns:minmax(0,1fr);grid-templat
 .bar>div{gap:12px}.bar nav{font-size:14px;gap:6px}.bar nav>*::before{margin-right:6px}.address .row{flex-direction:column}.live-head{align-items:start}.live-head h1{font-size:28px}
 .flow-row{grid-template-columns:auto minmax(0,1fr);padding:18px 16px;gap:12px}.latest{grid-column:2;min-width:0}.latest div{justify-content:start}.latest dt{width:70px}.latest>p{text-align:left}
 .last-verdict{justify-items:start}.history a{grid-template-columns:minmax(0,1fr)}.bar nav a+*{overflow:hidden;text-overflow:ellipsis}.recorded{font-size:0;padding:2px 9px}.recorded::after{content:"Recorded";font-size:13px}.pointer{width:24px;height:24px}.wall{grid-template-columns:minmax(0,1fr)}.wall .waiting{display:none}.tally th{padding-right:14px}.tally td{padding-right:12px}
+}
+/* Low windows, such as a shared screen in a call: the main button and all checks stay in view. */
+@media(max-height:820px) and (min-width:981px){
+.app-head{padding:20px 0 16px}.app-head h1{font-size:38px}.app-head .soft{margin-top:2px;font-size:16px}
+.run-panel{padding:20px 24px;gap:12px}.run-panel .choices.stacked{gap:6px}.run-panel .button.big{order:1}.run-panel .estimate{order:2;padding-top:12px}.run-panel .hint{order:3;margin-top:-4px}
+.stage-band{padding-top:14px;padding-bottom:24px}.live-head{margin-bottom:12px}.live-head h1{font-size:28px}.live-head p{font-size:15px;margin-top:2px}.live-head .tag{margin-bottom:4px;font-size:13px;padding:1px 8px}.run-progress{margin-bottom:14px}
+.live-stage{--stage:clamp(240px,calc(100vh - 374px),640px)}.wall{margin-top:14px;gap:8px}.wall button{grid-template-columns:62px minmax(0,1fr);padding:5px 10px 5px 5px}.wall .thumb{width:62px;height:46px}
+.mapping .window.desktop{width:min(100%,calc((100vh - 270px)*1.6))}
+.hero>div{padding-top:36px;padding-bottom:36px}.hero .lead{margin:14px 0 22px}
 }
 @media(prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}}
