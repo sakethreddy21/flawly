@@ -20,10 +20,16 @@ const home = mkdtempSync(join(tmpdir(), "flawly-record-"));
 const studio = await Studio.open({ home, shopPort: Number(process.env.FLAWLY_SHOP_PORT || 4180) });
 
 /** Files with the same content are kept once. */
+const kept = new Map<string, string>();
 const keep = (path: string): string => {
   const data = readFileSync(path);
-  const name = `media/${createHash("sha256").update(data).digest("hex").slice(0, 12)}${extname(path)}`;
-  writeFileSync(join(out, name), data);
+  const hash = createHash("sha256").update(data).digest("hex");
+  let name = kept.get(hash);
+  if (!name) {
+    name = `media/${kept.size + 1}${extname(path)}`;
+    kept.set(hash, name);
+    writeFileSync(join(out, name), data);
+  }
   return name;
 };
 const follow = (id: string) =>
