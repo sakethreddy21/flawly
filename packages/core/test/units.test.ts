@@ -19,7 +19,7 @@ const control = (facts: Partial<ControlFacts>): ControlFacts => ({
 
 test.each(["Place order", "Pay now", "Buy it now", "Delete account", "Cancel subscription", "Jetzt kaufen", "Konto löschen", "Remove user", "Send message",
   "Order now", "Order", "Complete checkout", "Upgrade to Pro", "Start subscription", "Add to cart and pay now", "Remove item from inventory", "Reset database",
-  "Clear all data", "Upgrade now", "Passwort zurücksetzen", "Post comment", "Bestellung aufgeben", "Abo abschließen"])(
+  "Clear all data", "Upgrade subscription", "Upgrade for $9/month", "Submit payment info", "Upgrade now", "Passwort zurücksetzen", "Post comment", "Bestellung aufgeben", "Abo abschließen"])(
   "%s needs test mode", (name) => expect(whyRisky(control({ name }))).toBeTruthy(),
 );
 test.each(["Add to cart", "Search", "Go to checkout", "Remove from cart", "Sign in", "Next", "Bestellübersicht",
@@ -73,7 +73,7 @@ test("a page print ignores order numbers and dates, but not prices or amounts", 
 
 test.each([
   ["€12345", "€99999"], ["¥12800", "¥99999"], ["49EUR", "99EUR"], ["12.50EUR", "12.99EUR"], ["CHF150", "CHF950"], ["100kr", "900kr"], ["25000 points", "10000 points"],
-  ["Decaf 2", "Decaf 9"], ["Marmalade 12", "Marmalade 99"], ["paid 12345", "paid 99999"], ["Total 12345", "Total 0"],
+  ["Decaf 2", "Decaf 9"], ["Marmalade 12", "Marmalade 99"], ["paid 12345", "paid 99999"], ["Total 12345", "Total 0"], ["Invoice: 1250.00 EUR", "Invoice: 9999.00 EUR"], ["Your order 1250 €", "Your order 9999 €"],
 ])("a print tells %s from %s", (a, b) => expect(pagePrint(`- text: ${a}`)).not.toBe(pagePrint(`- text: ${b}`)));
 test("the outline's quotes do not matter to a print", () => {
   const page = (id: string) => pagePrint(`- paragraph [ref=e1]:\n  - text: Order number\n  - strong [ref=e2]: ${id}\n  - text: ", total €9.80."`);

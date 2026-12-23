@@ -105,7 +105,7 @@ export function pagePrint(outline: string): string {
     .replace(/\b\d{4}-\d\d-\d\d\b|\b\d{1,2}[./]\d{1,2}[./]\d{4}\b/g, "*")
     .replace(/\b\d{1,2}:\d\d(:\d\d)?( ?[ap]m)?\b/gi, "*")
     .replace(new RegExp(`\\b\\d{1,2}\\.? (${MONTHS})\\b\\.?( \\d{4})?|\\b(${MONTHS})\\b\\.? \\d{1,2},? \\d{4}`, "gi"), "*")
-    .replace(/(\b(?:order|number|no\.?|nr\.?|id|ref|reference|invoice|ticket|confirmation|bestellung|bestellnummer|rechnung|nummer|#)[\s:#.]*(?:- (?:strong|text|generic|code|cell|emphasis|paragraph): )?)(?=[a-z-]*\d)[a-z0-9-]{4,}\b/gi, "$1*")
+    .replace(/(\b(?:order|number|no\.?|nr\.?|id|ref|reference|invoice|ticket|confirmation|bestellung|bestellnummer|rechnung|nummer|#)[\s:#.]*(?:- (?:strong|text|generic|code|cell|emphasis|paragraph): )?)(?=[a-z-]*\d)[a-z0-9-]{4,}\b(?![.,]\d| ?[€$£¥])/gi, "$1*")
     // Mixed codes such as 3555c46a, and the number we put into test addresses. Not amounts such as 150EUR.
     .replace(/\b(?=[0-9a-f]*\d[a-f]+\d|[a-f]+\d+[a-f])[0-9a-f]{6,}\b|\bt\d{8}\b/gi, "*");
   return createHash("sha256").update(steady).digest("hex").slice(0, 16);
