@@ -27,6 +27,8 @@ export type ReplayStep = z.infer<typeof ReplayStep>;
 export const Recording = z.object({
   /** What the flow had to do when this was recorded. After an edit, the recording no longer counts. */
   goal: z.string().optional(),
+  /** A print of the start page. */
+  start: z.string().optional(),
   steps: z.array(ReplayStep),
   finalPath: z.string(),
   finalHeading: z.string(),

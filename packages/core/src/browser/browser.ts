@@ -1,9 +1,9 @@
 import { mkdirSync } from "node:fs";
-import { chromium, devices, type Browser, type BrowserContext, type Page, type Request } from "playwright";
+import { chromium, devices, type Browser, type BrowserContext, type ElementHandle, type Frame, type Page, type Request } from "playwright";
 import type { ActionKind, Box, DeviceName, Target } from "../schema/records.ts";
 import { sameOrigin, sameSite, whyRisky, type ControlFacts } from "../safety/rules.ts";
 import type { Secrets } from "../safety/secrets.ts";
-import { describeRef, outlineChanges, pagePrint, readBoxes, shorten, withoutRefs } from "./snapshot.ts";
+import { describeRef, findTarget, outlineChanges, pagePrint, readBoxes, shorten, withoutRefs } from "./snapshot.ts";
 
 const MAX_OUTLINE = 20_000;
 /** Card numbers and secrets show as dots, in pictures and videos. */
@@ -113,7 +113,8 @@ export class VisitorPage {
       if (request.isNavigationRequest() && isNewTab(request)) this.#opening.add(request);
       if (request.isNavigationRequest() && isTopLevel(request) && !sameOrigin(request.url(), origin)) {
         this.#leftSite = new URL(request.url()).origin;
-        return route.abort("blockedbyclient");
+        // "aborted" leaves the current page as it is. Other reasons replace it with an error page.
+        return route.abort("aborted");
       }
       return route.continue();
     });
@@ -129,7 +130,10 @@ export class VisitorPage {
         await popup.close().catch(() => {});
         // Follow a new tab in the same window, so the video shows it.
         if (sameOrigin(url, origin)) await page.goto(url).catch(() => {});
-      })().finally(() => this.#opening.clear());
+        else if (/^https?:/.test(url)) this.#leftSite = new URL(url).origin;
+      })().finally(() => {
+        for (const entry of this.#opening) if (entry === popup || ("isNavigationRequest" in entry && pageOf(entry) === popup)) this.#opening.delete(entry);
+      });
     });
     this.#context.on("requestfailed", (request) => this.#opening.delete(request));
     page.on("dialog", (dialog) => {
@@ -182,11 +186,12 @@ export class VisitorPage {
     return this.#page.url();
   }
 
-  /** Waits until the page has been quiet for a moment, for at most five seconds. */
+  /** Waits until the page has been quiet for a moment, but not for long. */
   async #settle() {
-    const deadline = Date.now() + 5_000;
-    let quietSince = Date.now();
-    while (Date.now() < deadline && Date.now() - quietSince < 400) {
+    const start = Date.now();
+    let quietSince = start;
+    // A new tab gets a little longer, because nothing shows that it is still loading.
+    while (Date.now() - start < (this.#opening.size ? 8_000 : 5_000) && Date.now() - quietSince < 400) {
       await new Promise((resolve) => setTimeout(resolve, 50));
       if (this.#inFlight.size || this.#opening.size) quietSince = Date.now();
     }
@@ -202,6 +207,12 @@ export class VisitorPage {
       title: this.#options.secrets.redact(await this.#page.title()),
       outline: shorten(outline, this.#onScreen, MAX_OUTLINE),
     };
+  }
+
+  /** Finds a control from an earlier run on the page as it is now. */
+  async find(target: Target): Promise<string | null> {
+    await this.#read();
+    return findTarget(this.#options.secrets.redact(this.#outline), target);
   }
 
   async #read() {
@@ -227,23 +238,29 @@ export class VisitorPage {
     };
   }
 
-  /** Facts about what Enter would do: the key goes to the control, or to whatever has the focus. */
-  async #inspectEnter(ref: string): Promise<ControlFacts> {
-    const facts = await this.inspect(ref);
-    await this.#page.locator(`aria-ref=${ref}`).focus();
-    const focused = this.#page.locator(":focus");
-    if (await focused.count()) {
-      const actual = await focused.first().evaluate(readControl);
-      facts.submitLabel = actual.submitLabel;
-      facts.paymentForm = actual.paymentForm;
-      facts.submits = actual.inForm && actual.inPostForm;
+  /** Facts about what Enter would do. The key goes to the control, or to whatever else has the focus. */
+  async #inspectEnter(ref: string): Promise<ControlFacts[]> {
+    const control = this.#page.locator(`aria-ref=${ref}`);
+    const { name, role } = await this.inspect(ref);
+    await control.focus();
+    const found = [await control.evaluate(readControl)];
+    let frame: Frame | null = this.#page.mainFrame();
+    while (frame) {
+      const focused: ElementHandle<Element> = await frame.evaluateHandle(() => {
+        let element = document.activeElement;
+        while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+        return element ?? document.documentElement;
+      });
+      found.push(await focused.evaluate(readControl));
+      frame = await focused.contentFrame();
     }
-    return facts;
+    return found.map((facts) => ({ role, name, submits: facts.inForm && facts.inPostForm, submitLabel: facts.submitLabel, paymentForm: facts.paymentForm }));
   }
 
   async act(action: Action): Promise<ActionResult> {
     this.#problems = [];
     this.#leftSite = null;
+    this.#opening.clear();
     let target: Target | null = null;
     let box: Box | null = null;
     const { secrets } = this.#options;
@@ -308,9 +325,9 @@ export class VisitorPage {
     if (action.kind !== "click" && action.kind !== "press") return null;
     // Enter inside a form submits it just like its button does.
     const enter = action.kind === "press" && /enter|[\r\n]/i.test(action.value ?? "");
-    const facts = await (enter ? this.#inspectEnter(action.ref) : this.inspect(action.ref));
-    const risk = whyRisky(facts);
-    return risk && `Safety rule: ${risk}. This needs test mode, which is off for this site`;
+    const facts = enter ? await this.#inspectEnter(action.ref) : [await this.inspect(action.ref)];
+    const risk = facts.map(whyRisky).find((reason) => reason !== null);
+    return risk ? `Safety rule: ${risk}. This needs test mode, which is off for this site` : null;
   }
 
   async #perform(action: Action): Promise<void> {
@@ -324,14 +341,14 @@ export class VisitorPage {
       case "click":
         return control().click();
       case "fill":
-        if (secrets.mentionedIn(action.value ?? "")) await control().evaluate((field) => field.setAttribute("data-flawly-private", ""));
+        await control().evaluate(hideValue, secrets.mentionedIn(action.value ?? ""));
         return control().fill(value);
       case "select":
         return void (await control().selectOption({ label: value }));
       case "press":
         return control().press(value);
       case "scroll":
-        return void (await this.#page.evaluate((up) => window.scrollBy(0, (up ? -0.8 : 0.8) * innerHeight), value === "up"));
+        return this.#scroll(value === "up" ? -0.8 : 0.8);
       case "goto":
         return void (await this.#page.goto(new URL(value, this.#page.url() === "about:blank" ? this.#options.origin : this.#page.url()).href, { timeout: 20_000 }));
       case "back":
@@ -343,13 +360,20 @@ export class VisitorPage {
     }
   }
 
+  /** Turns the mouse wheel over the middle of the page, so that scroll areas inside the page move too. */
+  async #scroll(screens: number): Promise<void> {
+    const { width, height } = this.#page.viewportSize() ?? { width: 1280, height: 800 };
+    await this.#page.mouse.move(width / 2, height / 2);
+    await this.#page.mouse.wheel(0, screens * height);
+  }
+
   async links(): Promise<{ name: string; url: string }[]> {
     return this.#page.locator("a[href]").evaluateAll((links) =>
       links.map((a) => ({ name: (a.textContent ?? "").trim(), url: (a as HTMLAnchorElement).href })),
     );
   }
 
-  /** A JPEG of the visible page. Private fields show dots, and fields with a secret are covered as well. */
+  /** A JPEG of the visible page. Private fields show dots. Those that cannot, and fields with a secret, are covered. */
   async screenshot(path?: string): Promise<Buffer> {
     const mask = [this.#page.locator("[data-flawly-private]")];
     return this.#page.screenshot({ ...(path && { path }), type: "jpeg", quality: 75, mask, maskColor: "#8b9199" });
@@ -372,7 +396,17 @@ function isNewTab(request: Request): boolean {
     return true;
   }
 }
+const pageOf = (request: Request) => (isNewTab(request) ? null : request.frame().page());
 const isTopLevel = (request: Request) => isNewTab(request) || !request.frame().parentFrame();
+
+/** Runs inside the page. Shows a private field's value as dots, also in the video. */
+function hideValue(field: Element, secret: boolean) {
+  const facts = `${field.getAttribute("autocomplete")} ${field.getAttribute("name")} ${field.id}`;
+  const isCard = /cc-(number|csc|exp)|card-?_?(number|no|code)|\bcard\b|cvc|cvv|iban/i.test(facts);
+  if (!secret && !isCard) return;
+  (field as HTMLElement).style.setProperty("-webkit-text-security", "disc", "important");
+  if (secret || getComputedStyle(field).getPropertyValue("-webkit-text-security") !== "disc") field.setAttribute("data-flawly-private", "");
+}
 
 /** Runs inside the page, so it can use nothing from this file. */
 function readControl(asked: Element) {
@@ -390,13 +424,17 @@ function readControl(asked: Element) {
   const isField = element.matches("input:not([type=submit]):not([type=button]), textarea, select");
   // The visible words count too: any element can react to a click, and the accessible name may hide them.
   const words = isField ? [] : [text(element).slice(0, 200), text(inside).slice(0, 200), element.getAttribute("aria-label"), element.getAttribute("title")];
+  const paymentForm = !!form?.querySelector("[autocomplete*='cc-'], [name*='cardnumber' i], [name='card' i], [name*='iban' i], [name*='cvc' i], [name*='cvv' i]");
+  const isSearch = !!form && !paymentForm && (form.getAttribute("role") === "search" || !!form.closest("[role=search]") || !!form.querySelector("input[type=search]"));
+  // Such a form only opens an address, so its button needs no name to be trusted.
+  const opensPage = !!form && form.method === "get" && form.hasAttribute("action") && !paymentForm;
   return {
     words: words.filter((word): word is string => !!word),
     inForm: !!form,
     isSubmitButton: !!button && button.type !== "button" && button.type !== "reset" && !!form,
-    inPostForm: !!form && !(form.getAttribute("role") === "search" || form.closest("[role=search]")),
-    submitLabel: (button && form && button.type === "submit" ? label(button) : label(submitter)).trim(),
-    paymentForm: !!form?.querySelector("[autocomplete*='cc-'], [name*='cardnumber' i], [name='card' i], [name*='iban' i], [name*='cvc' i], [name*='cvv' i]"),
+    inPostForm: !!form && !isSearch,
+    submitLabel: (button && form && button.type === "submit" ? label(button) : label(submitter)).trim() || (opensPage ? "Open" : ""),
+    paymentForm,
   };
 }
 

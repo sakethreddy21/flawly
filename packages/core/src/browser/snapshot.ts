@@ -89,21 +89,33 @@ export function shorten(outline: string, onScreen: Set<number>, limit: number): 
   return out.join("\n");
 }
 
-/** What a page shows, without order numbers, dates and times, which differ on every visit. Prices and amounts stay. */
+/**
+ * A short print of what a page shows. Order numbers, dates and times differ on
+ * every visit and are left out. When in doubt a number stays in: a print that
+ * differs costs one look by the judge, a print that hides a wrong price costs a bug.
+ */
 export function pagePrint(outline: string): string {
   const steady = withoutRefs(outline)
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("- /url:"))
+    .join("\n")
+    // The outline puts quotes around some values and not around others.
+    .replace(/["'\\]/g, "")
     .replace(/\b[0-9a-f]{8}-[0-9a-f-]{20,}\b/gi, "*")
-    .replace(/\b\d{4}-\d\d-\d\d\b|\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b/g, "*")
+    .replace(/\b\d{4}-\d\d-\d\d\b|\b\d{1,2}[./]\d{1,2}[./]\d{4}\b/g, "*")
     .replace(/\b\d{1,2}:\d\d(:\d\d)?( ?[ap]m)?\b/gi, "*")
-    .replace(/\b(\d{1,2}\.? )?(jan|feb|mar|mär|apr|may|mai|jun|jul|aug|sep|oct|okt|nov|dec|dez)[a-zä]*\.? \d{1,4}(, \d{4})?\b/gi, "*")
-    .replace(/\b(?=\w*\d)(?=\w*[a-z])\w{5,}\b/gi, "*")
-    .replace(/(?<![\d.,])\d{5,}(?![.,]?\d)/g, "*");
+    .replace(new RegExp(`\\b\\d{1,2}\\.? (${MONTHS})\\b\\.?( \\d{4})?|\\b(${MONTHS})\\b\\.? \\d{1,2},? \\d{4}`, "gi"), "*")
+    .replace(/(\b(?:order|number|no\.?|nr\.?|id|ref|reference|invoice|ticket|confirmation|bestellung|bestellnummer|rechnung|nummer|#)[\s:#.]*(?:- (?:strong|text|generic|code|cell|emphasis|paragraph): )?)(?=[a-z-]*\d)[a-z0-9-]{4,}\b/gi, "$1*")
+    // Mixed codes such as 3555c46a, and the number we put into test addresses. Not amounts such as 150EUR.
+    .replace(/\b(?=[0-9a-f]*\d[a-f]+\d|[a-f]+\d+[a-f])[0-9a-f]{6,}\b|\bt\d{8}\b/gi, "*");
   return createHash("sha256").update(steady).digest("hex").slice(0, 16);
 }
+const MONTHS =
+  "jan|january|januar|feb|february|februar|mar|march|märz|apr|april|may|mai|jun|june|juni|jul|july|juli|aug|august|sep|sept|september|oct|okt|october|oktober|nov|november|dec|dez|december|dezember";
 
 /** The lines that appeared and disappeared between two outlines, for the judge. */
-export function outlineChanges(before: string, after: string, most = 10): string[] {
-  const clean = (text: string) => withoutRefs(text).split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("- /url:"));
+export function outlineChanges(before: string, after: string, most = 40): string[] {
+  const clean = (text: string) => withoutRefs(text).split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("- /url:") && !/^- \w+( \[[^\]]*\])*:?$/.test(line));
   const [old, now] = [clean(before), clean(after)];
   const without = (lines: string[], others: string[]) => {
     const left = new Map<string, number>();

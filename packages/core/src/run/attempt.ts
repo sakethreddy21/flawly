@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import type { Browser } from "playwright";
 import { BrainError, type Brain, type Decision, type Judgement } from "../ai/brain.ts";
 import { VisitorPage, type ActionResult, type PageView } from "../browser/browser.ts";
-import { findTarget, mainHeading, pathShape, textShape, withoutRefs } from "../browser/snapshot.ts";
+import { mainHeading, pathShape, textShape, withoutRefs } from "../browser/snapshot.ts";
 import type { Settings } from "../config/settings.ts";
 import { goalOf, replayClearlyPassed, savedSteps } from "../judge/rules.ts";
 import type { DeviceName, Flow, Recording, ReplayStep, Session, Step } from "../schema/records.ts";
@@ -192,7 +192,7 @@ async function replaySteps(
     if (step.target) {
       const deadline = Date.now() + 5_000;
       do {
-        ref = findTarget((await page.view()).outline, step.target);
+        ref = await page.find(step.target);
         if (!ref) await new Promise((resolve) => setTimeout(resolve, 250));
       } while (!ref && Date.now() < deadline);
       if (!ref) return step;
@@ -215,6 +215,7 @@ async function replaySteps(
 function toRecording(flow: Flow, steps: Step[], view: PageView, url: string): Recording {
   return {
     goal: goalOf(flow),
+    ...(steps[0]?.print && { start: steps[0].print }),
     steps: steps
       .slice(1)
       .filter((step) => (step.outcome === "changed" || step.outcome === "no_change") && step.action !== "look")
@@ -227,8 +228,11 @@ function toRecording(flow: Flow, steps: Step[], view: PageView, url: string): Re
 function toVerdict(judgement: Judgement, steps: Step[]): Pick<Session, "status" | "stoppedBy" | "summary" | "diagnosis"> {
   if (judgement.passed) return { status: "pass", stoppedBy: null, summary: judgement.summary, diagnosis: null };
   const refusal = steps.findLast((step) => step.outcome === "refused");
-  // Our own rules stopped the visitor, so this says nothing about the app, unless something in it failed afterwards.
-  if (refusal && !steps.slice(refusal.position).some((step) => step.problems.length)) {
+  // When our own rules stopped the visitor, this says nothing about the app.
+  // That is certain when nothing failed and nothing else was tried after the refusal. Otherwise the judge says so.
+  const triedMore = steps.slice(refusal?.position).some((step) => !["wait", "look", "scroll"].includes(step.action));
+  const nothingFailed = steps.every((step) => !step.problems.length);
+  if (refusal && (judgement.stoppedBySafety || (nothingFailed && !triedMore))) {
     return { status: "blocked", stoppedBy: "safety", summary: refusal.message, diagnosis: null };
   }
   const { title, explanation, severity, evidence, fixPrompt } = judgement;
