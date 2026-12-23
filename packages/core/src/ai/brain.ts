@@ -51,6 +51,8 @@ export interface Judgement {
   severity: "critical" | "high" | "medium" | "low";
   evidence: string[];
   fixPrompt: string;
+  /** True when one of our own safety rules, and not the app, kept the visitor from the goal. */
+  stoppedBySafety?: boolean;
 }
 
 export interface SiteMap {

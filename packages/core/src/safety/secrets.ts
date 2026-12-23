@@ -21,6 +21,11 @@ export class Secrets {
     return text.replace(/\{\{(\w+)\}\}/g, (whole, name) => this.#values.get(name) ?? whole);
   }
 
+  /** Whether the text holds a placeholder that would be replaced by a real secret. */
+  mentionedIn(text: string): boolean {
+    return this.reveal(text) !== text;
+  }
+
   redact(text: string): string {
     const longestFirst = [...this.#values].sort((a, b) => b[1].length - a[1].length);
     for (const [name, value] of longestFirst) {

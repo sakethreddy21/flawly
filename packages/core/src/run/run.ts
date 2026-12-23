@@ -99,8 +99,12 @@ export function summarize(flowId: string, device: DeviceName, sessions: Session[
   const last = sessions.at(-1);
   if (!last) return { flowId, device, status: "error", stoppedBy: null, summary: stopped ?? "This check did not start." };
   const { stoppedBy, summary } = last;
-  const failedBefore = sessions.some((session) => session.status === "blocked");
-  if (last.status === "pass" && failedBefore) {
+  const failure = sessions.find((session) => session.status === "blocked");
+  const cutShort = !!stopped && sessions.length === 1;
+  if (failure && stoppedBy !== "safety" && (cutShort || last.status === "error")) {
+    return { flowId, device, status: "error", stoppedBy: null, summary: `It failed once: ${failure.summary} A second try could not confirm it: ${cutShort ? stopped : summary}` };
+  }
+  if (last.status === "pass" && failure) {
     return { flowId, device, status: "flaky", stoppedBy: null, summary: "Failed once, then passed on the retry." };
   }
   return { flowId, device, status: last.status, stoppedBy, summary };
@@ -124,10 +128,10 @@ export function collectIssues(outcomes: { sessions: Session[]; result: Result }[
   return [...issues.values()].sort((a, b) => SEVERITY.indexOf(a.severity) - SEVERITY.indexOf(b.severity));
 }
 
-/** 0 = all good, 2 = the app has a flaw, 1 = something could not be checked. */
+/** 0 = all good, 2 = the app has a flaw, 1 = something could not be checked or was flaky. */
 export function exitCode(run: Pick<Run, "results">): 0 | 1 | 2 {
   if (run.results.some((result) => result.status === "blocked" && result.stoppedBy === "app")) return 2;
-  if (run.results.some((result) => result.status === "error" || result.stoppedBy === "safety")) return 1;
+  if (run.results.some((result) => result.status === "error" || result.status === "flaky" || result.stoppedBy === "safety")) return 1;
   return 0;
 }
 

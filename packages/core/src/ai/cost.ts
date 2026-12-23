@@ -1,4 +1,5 @@
 import type { DeviceName, Flow } from "../schema/records.ts";
+import { savedSteps } from "../judge/rules.ts";
 import { BrainError } from "./brain.ts";
 
 /** US dollars per million tokens, from platform.claude.com on 2026-12-22. */
@@ -47,13 +48,13 @@ export class Budget {
 }
 
 /** A rough guess: a new flow takes about eight decisions; a recorded one usually takes none. */
-export function estimateRunCost(model: string, flows: Pick<Flow, "replaySteps">[], devices: DeviceName[], replay: boolean): number {
+export function estimateRunCost(model: string, flows: Pick<Flow, "replaySteps" | "startUrl" | "steps" | "successCondition">[], devices: DeviceName[], replay: boolean): number {
   const decision = costOf(model, { input_tokens: 0, output_tokens: 400, cache_creation_input_tokens: 3_000, cache_read_input_tokens: 10_000 });
   const verdict = costOf(model, { input_tokens: 5_000, output_tokens: 500 });
   let total = 0;
   for (const flow of flows) {
     for (const device of devices) {
-      if (!replay || !flow.replaySteps[device]) total += 8 * decision + verdict;
+      if (!replay || !savedSteps(flow, device)) total += 8 * decision + verdict;
     }
   }
   return total;

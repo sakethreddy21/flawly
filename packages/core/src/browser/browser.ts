@@ -1,11 +1,13 @@
 import { mkdirSync } from "node:fs";
-import { chromium, devices, type Browser, type BrowserContext, type Page, type Request } from "playwright";
+import { chromium, devices, type Browser, type BrowserContext, type ElementHandle, type Frame, type Page, type Request } from "playwright";
 import type { ActionKind, Box, DeviceName, Target } from "../schema/records.ts";
-import { sameOrigin, whyRisky, type ControlFacts } from "../safety/rules.ts";
+import { isRiskyName, sameOrigin, sameSite, whyRisky, type ControlFacts } from "../safety/rules.ts";
 import type { Secrets } from "../safety/secrets.ts";
-import { describeRef, withoutRefs } from "./snapshot.ts";
+import { describeRef, findTarget, outlineChanges, pagePrint, readBoxes, shorten, withoutRefs } from "./snapshot.ts";
 
-const MAX_OUTLINE = 14_000;
+const MAX_OUTLINE = 20_000;
+/** Card numbers and secrets show as dots, in pictures and videos. */
+const PRIVATE_FIELDS = "input[autocomplete*='cc-number'], input[autocomplete*='cc-csc'], input[autocomplete*='cc-exp'], [data-flawly-private]";
 const ACTION_TIMEOUT = 5_000;
 
 const PROFILES = {
@@ -36,6 +38,10 @@ export interface ActionResult {
   target: Target | null;
   /** Failed requests, script errors and similar that appeared during the action. */
   problems: string[];
+  /** What appeared and disappeared on the page. */
+  changes: string[];
+  /** A short print of what the page shows, to compare a replay with. */
+  print: string;
   /** Where the control is now, if the page is still the same one. */
   box: Box | null;
 }
@@ -51,6 +57,8 @@ export interface PageOptions {
   device: DeviceName;
   testMode: boolean;
   secrets: Secrets;
+  /** Replaces {{unique}}, so that visitors who sign up do not get in each other's way. */
+  unique?: string;
   videoDir?: string;
 }
 
@@ -61,9 +69,12 @@ export class VisitorPage {
   readonly #options: PageOptions;
   readonly #inFlight = new Set<Request>();
   readonly #pending = new Set<Promise<void>>();
+  /** New tabs that are still loading. */
+  readonly #opening = new Set<Request | Page>();
   #problems: string[] = [];
   #leftSite: string | null = null;
   #outline = "";
+  #onScreen = new Set<number>();
 
   static async open(browser: Browser, options: PageOptions): Promise<VisitorPage> {
     const profile = PROFILES[options.device];
@@ -91,25 +102,40 @@ export class VisitorPage {
     const { origin, secrets, testMode } = this.#options;
     const page = this.#page;
 
+    await this.#context.addInitScript((css) => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    }, `:is(${PRIVATE_FIELDS}) { -webkit-text-security: disc !important }`);
+
     await this.#context.route("**/*", (route) => {
       const request = route.request();
-      if (request.isNavigationRequest() && !request.frame().parentFrame() && !sameOrigin(request.url(), origin)) {
+      if (request.isNavigationRequest() && isNewTab(request)) this.#opening.add(request);
+      if (request.isNavigationRequest() && isTopLevel(request) && !sameOrigin(request.url(), origin)) {
         this.#leftSite = new URL(request.url()).origin;
-        return route.abort("blockedbyclient");
+        // "aborted" leaves the current page as it is. Other reasons replace it with an error page.
+        return route.abort("aborted");
       }
       return route.continue();
     });
 
     this.#context.on("page", (popup) => {
       if (popup === page) return;
+      this.#opening.add(popup);
       void (async () => {
+        // Some pages open an empty tab first and send it on a moment later.
+        if (popup.url() === "about:blank") await popup.waitForURL((url) => url.href !== "about:blank", { timeout: 1_500 }).catch(() => {});
         await popup.waitForLoadState("domcontentloaded").catch(() => {});
         const url = popup.url();
         await popup.close().catch(() => {});
         // Follow a new tab in the same window, so the video shows it.
         if (sameOrigin(url, origin)) await page.goto(url).catch(() => {});
-      })();
+        else if (/^https?:/.test(url)) this.#leftSite = new URL(url).origin;
+      })().finally(() => {
+        for (const entry of this.#opening) if (entry === popup || ("isNavigationRequest" in entry && pageOf(entry) === popup)) this.#opening.delete(entry);
+      });
     });
+    this.#context.on("requestfailed", (request) => this.#opening.delete(request));
     page.on("dialog", (dialog) => {
       this.#problems.push(`The page showed a ${dialog.type()} box: ${secrets.redact(dialog.message()).slice(0, 300)}`);
       void (testMode || dialog.type() === "alert" ? dialog.accept() : dialog.dismiss()).catch(() => {});
@@ -129,11 +155,11 @@ export class VisitorPage {
     page.on("requestfailed", (request) => {
       this.#inFlight.delete(request);
       const reason = request.failure()?.errorText ?? "unknown reason";
-      if (/ERR_ABORTED|BLOCKED_BY_CLIENT/i.test(reason) || !sameOrigin(request.url(), origin)) return;
+      if (/ERR_ABORTED|BLOCKED_BY_CLIENT/i.test(reason) || !this.#matters(request)) return;
       this.#problems.push(`Request failed: ${request.method()} ${this.#path(request.url())} (${reason})`);
     });
     page.on("response", (response) => {
-      if (response.status() < 400 || !sameOrigin(response.url(), origin)) return;
+      if (response.status() < 400 || !this.#matters(response.request())) return;
       const read = response.text().catch(() => "").then((body) => {
         const detail = secrets.redact(body).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
         this.#problems.push(
@@ -145,35 +171,55 @@ export class VisitorPage {
     });
   }
 
+  /** Failures of the site itself, and of data it asks for on its other addresses, such as api.example.com. */
+  #matters(request: Request) {
+    const { origin } = this.#options;
+    return sameOrigin(request.url(), origin) || (["fetch", "xhr"].includes(request.resourceType()) && sameSite(request.url(), origin));
+  }
+
   #path(url: string) {
-    const { pathname, search } = new URL(url);
-    return this.#options.secrets.redact(pathname + search);
+    const { origin, pathname, search } = new URL(url);
+    return this.#options.secrets.redact((origin === this.#options.origin ? "" : origin) + pathname + search);
   }
 
   get url() {
     return this.#page.url();
   }
 
-  /** Waits until the page has been quiet for a moment, for at most five seconds. */
+  /** Waits until the page has been quiet for a moment, but not for long. */
   async #settle() {
-    const deadline = Date.now() + 5_000;
-    let quietSince = Date.now();
-    while (Date.now() < deadline && Date.now() - quietSince < 400) {
+    const start = Date.now();
+    let quietSince = start;
+    // A new tab gets a little longer, because nothing shows that it is still loading.
+    while (Date.now() - start < (this.#opening.size ? 8_000 : 5_000) && Date.now() - quietSince < 400) {
       await new Promise((resolve) => setTimeout(resolve, 50));
-      if (this.#inFlight.size) quietSince = Date.now();
+      if (this.#inFlight.size || this.#opening.size) quietSince = Date.now();
     }
     await this.#page.waitForLoadState("domcontentloaded").catch(() => {});
     await Promise.race([Promise.all(this.#pending), new Promise((resolve) => setTimeout(resolve, 1_000))]);
   }
 
   async view(): Promise<PageView> {
-    this.#outline = await this.#page.ariaSnapshot({ mode: "ai" });
+    await this.#read();
     const outline = this.#options.secrets.redact(this.#outline);
     return {
       url: this.#options.secrets.redact(this.#page.url()),
       title: this.#options.secrets.redact(await this.#page.title()),
-      outline: outline.length > MAX_OUTLINE ? `${outline.slice(0, MAX_OUTLINE)}\n(the rest of the page is cut off)` : outline,
+      outline: shorten(outline, this.#onScreen, MAX_OUTLINE),
     };
+  }
+
+  /** Finds a control from an earlier run on the page as it is now. */
+  async find(target: Target): Promise<string | null> {
+    await this.#read();
+    return findTarget(this.#options.secrets.redact(this.#outline), target);
+  }
+
+  async #read() {
+    const snapshot = await this.#page.ariaSnapshot({ mode: "ai", boxes: true });
+    const { outline, onScreen } = readBoxes(snapshot, this.#page.viewportSize()?.height ?? 800);
+    this.#outline = outline;
+    this.#onScreen = onScreen;
   }
 
   /** Facts about a control for the safety rules, read from the page itself. */
@@ -182,45 +228,50 @@ export class VisitorPage {
     if (!target) throw new Error(`There is no control with the reference ${ref} on this page`);
     const locator = this.#page.locator(`aria-ref=${ref}`);
     await locator.scrollIntoViewIfNeeded().catch(() => {});
-    const facts = await locator.evaluate((asked) => {
-      // A click lands on the middle of the element, which may be a button inside it.
-      const box = asked.getBoundingClientRect();
-      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-      const element = (hit && asked.contains(hit) && hit.closest("button, a, input, [role=button]")) || asked;
-      const button = element.closest("button, input[type=submit], input[type=image]") as HTMLButtonElement | null;
-      const form = button?.form ?? element.closest("form");
-      const submitter = form?.querySelector<HTMLElement>("button:not([type=button]):not([type=reset]), input[type=submit], input[type=image]");
-      const label = (el: Element | null | undefined) =>
-        el ? el.getAttribute("aria-label") || (el as HTMLInputElement).value || el.textContent || "" : "";
-      return {
-        // The visible words count too, in case the accessible name hides them.
-        words: button || element.matches("a, [role=button]") ? (element.textContent ?? "").trim().slice(0, 200) : "",
-        isSubmitButton: !!button && button.type !== "button" && button.type !== "reset" && !!form,
-        inPostForm: !!form && !(form.getAttribute("role") === "search" || form.closest("[role=search]")),
-        submitLabel: (button && form && button.type === "submit" ? label(button) : label(submitter)).trim(),
-        paymentForm: !!form?.querySelector("[autocomplete*='cc-'], [name*='cardnumber' i], [name='card' i], [name*='iban' i], [name*='cvc' i], [name*='cvv' i]"),
-      };
-    });
+    const facts = await locator.evaluate(readControl);
     return {
       role: target.role,
-      name: [target.name, facts.words].filter(Boolean).filter((v, i, all) => all.indexOf(v) === i).join(" "),
+      name: [target.name, ...facts.words].filter((v, i, all) => v && all.indexOf(v) === i).join(" "),
       submits: facts.isSubmitButton && facts.inPostForm,
       submitLabel: facts.submitLabel,
       paymentForm: facts.paymentForm,
     };
   }
 
+  /** Facts about what Enter would do. The key goes to the control, or to whatever else has the focus. */
+  async #inspectEnter(ref: string): Promise<ControlFacts[]> {
+    const control = this.#page.locator(`aria-ref=${ref}`);
+    const { name, role } = await this.inspect(ref);
+    await control.focus();
+    const found = [await control.evaluate(readControl)];
+    let frame: Frame | null = this.#page.mainFrame();
+    while (frame) {
+      const focused: ElementHandle<Element> = await frame.evaluateHandle(() => {
+        let element = document.activeElement;
+        while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+        return element ?? document.documentElement;
+      });
+      found.push(await focused.evaluate(readControl));
+      frame = await focused.contentFrame();
+    }
+    return found.map((facts) => ({ role, name, submits: facts.inForm && (facts.inPostForm || isRiskyName(facts.submitLabel)), submitLabel: facts.submitLabel, paymentForm: facts.paymentForm }));
+  }
+
   async act(action: Action): Promise<ActionResult> {
     this.#problems = [];
     this.#leftSite = null;
+    this.#opening.clear();
     let target: Target | null = null;
     let box: Box | null = null;
-    const before = { url: this.#page.url(), outline: withoutRefs(this.#outline) };
-    const done = (outcome: ActionResult["outcome"], message: string): ActionResult => ({
+    const { secrets } = this.#options;
+    const before = { url: this.#page.url(), outline: this.#outline };
+    const done = (outcome: ActionResult["outcome"], message: string, after = before.outline): ActionResult => ({
       outcome,
-      message,
+      message: secrets.redact(message),
       target,
       problems: this.#problems,
+      changes: action.kind === "goto" ? [] : outlineChanges(secrets.redact(before.outline), secrets.redact(after)),
+      print: pagePrint(secrets.redact(after)),
       box,
     });
 
@@ -247,10 +298,10 @@ export class VisitorPage {
       return done("refused", `Safety rule: a redirect left the site for ${outside}, so the visitor was sent back`);
     }
     if (action.kind === "look") return done("no_change", "Took a picture of the page");
-    const after = withoutRefs(await this.#page.ariaSnapshot({ mode: "ai" }));
+    const after = await this.#page.ariaSnapshot({ mode: "ai" });
     if (this.#page.url() === before.url) box = await this.#boxOf(action.ref);
-    const changed = this.#page.url() !== before.url || after !== before.outline;
-    return done(changed ? "changed" : "no_change", changed ? "The page changed" : "Nothing visible changed on the page");
+    const changed = this.#page.url() !== before.url || withoutRefs(after) !== withoutRefs(before.outline);
+    return done(changed ? "changed" : "no_change", changed ? "The page changed" : "Nothing visible changed on the page", after);
   }
 
   async #boxOf(ref: string | null | undefined): Promise<Box | null> {
@@ -262,6 +313,8 @@ export class VisitorPage {
   }
 
   async #refusal(action: Action): Promise<string | null> {
+    // Only fields hide what is typed. Anywhere else a secret could end up in an address or an error.
+    if (action.kind !== "fill" && this.#options.secrets.mentionedIn(action.value ?? "")) return "Safety rule: a secret may only be typed into a field";
     if (action.kind === "goto") {
       const url = new URL(action.value ?? "", this.#page.url() === "about:blank" ? this.#options.origin : this.#page.url());
       if (!sameOrigin(url.href, this.#options.origin)) return "Safety rule: the visitor may not leave the site";
@@ -270,11 +323,11 @@ export class VisitorPage {
     }
     if (this.#options.testMode || !action.ref) return null;
     if (action.kind !== "click" && action.kind !== "press") return null;
-    const facts = await this.inspect(action.ref);
     // Enter inside a form submits it just like its button does.
-    if (action.kind === "press" && /enter/i.test(action.value ?? "") && facts.submitLabel) facts.submits = true;
-    const risk = whyRisky(facts);
-    return risk && `Safety rule: ${risk}. This needs test mode, which is off for this site`;
+    const enter = action.kind === "press" && /enter|[\r\n]/i.test(action.value ?? "");
+    const facts = enter ? await this.#inspectEnter(action.ref) : [await this.inspect(action.ref)];
+    const risk = facts.map(whyRisky).find((reason) => reason !== null);
+    return risk ? `Safety rule: ${risk}. This needs test mode, which is off for this site` : null;
   }
 
   async #perform(action: Action): Promise<void> {
@@ -282,18 +335,20 @@ export class VisitorPage {
       if (!action.ref) throw new Error(`The action "${action.kind}" needs a control reference`);
       return this.#page.locator(`aria-ref=${action.ref}`);
     };
-    const value = this.#options.secrets.reveal(action.value ?? "");
+    const { secrets, unique = "" } = this.#options;
+    const value = secrets.reveal(action.value ?? "").replaceAll("{{unique}}", unique);
     switch (action.kind) {
       case "click":
         return control().click();
       case "fill":
+        await control().evaluate(hideValue, secrets.mentionedIn(action.value ?? ""));
         return control().fill(value);
       case "select":
         return void (await control().selectOption({ label: value }));
       case "press":
         return control().press(value);
       case "scroll":
-        return void (await this.#page.evaluate((up) => window.scrollBy(0, (up ? -0.8 : 0.8) * innerHeight), value === "up"));
+        return this.#scroll(value === "up" ? -0.8 : 0.8);
       case "goto":
         return void (await this.#page.goto(new URL(value, this.#page.url() === "about:blank" ? this.#options.origin : this.#page.url()).href, { timeout: 20_000 }));
       case "back":
@@ -305,16 +360,23 @@ export class VisitorPage {
     }
   }
 
+  /** Turns the mouse wheel over the middle of the page, so that scroll areas inside the page move too. */
+  async #scroll(screens: number): Promise<void> {
+    const { width, height } = this.#page.viewportSize() ?? { width: 1280, height: 800 };
+    await this.#page.mouse.move(width / 2, height / 2);
+    await this.#page.mouse.wheel(0, screens * height);
+  }
+
   async links(): Promise<{ name: string; url: string }[]> {
     return this.#page.locator("a[href]").evaluateAll((links) =>
       links.map((a) => ({ name: (a.textContent ?? "").trim(), url: (a as HTMLAnchorElement).href })),
     );
   }
 
-  /** A JPEG of the visible page, with passwords and card fields covered. */
+  /** A JPEG of the visible page. Private fields show dots. Those that cannot, and fields with a secret, are covered. */
   async screenshot(path?: string): Promise<Buffer> {
-    const fields = "input[type=password], input[autocomplete*='cc-'], [data-private]";
-    return this.#page.screenshot({ ...(path && { path }), type: "jpeg", quality: 75, mask: [this.#page.locator(fields)], maskColor: "#8b9199" });
+    const mask = [this.#page.locator("[data-flawly-private]")];
+    return this.#page.screenshot({ ...(path && { path }), type: "jpeg", quality: 75, mask, maskColor: "#8b9199" });
   }
 
   /** Closes the window and returns the path of its video. */
@@ -323,6 +385,57 @@ export class VisitorPage {
     await this.#context.close();
     return video ? await video.path() : null;
   }
+}
+
+/** The first request of a new tab has no frame yet, and asking for it throws. */
+function isNewTab(request: Request): boolean {
+  try {
+    request.frame();
+    return false;
+  } catch {
+    return true;
+  }
+}
+const pageOf = (request: Request) => (isNewTab(request) ? null : request.frame().page());
+const isTopLevel = (request: Request) => isNewTab(request) || !request.frame().parentFrame();
+
+/** Runs inside the page. Shows a private field's value as dots, also in the video. */
+function hideValue(field: Element, secret: boolean) {
+  const facts = `${field.getAttribute("autocomplete")} ${field.getAttribute("name")} ${field.id}`;
+  const isCard = /cc-(number|csc|exp)|card-?_?(number|no|code)|\bcard\b|cvc|cvv|iban/i.test(facts);
+  if (!secret && !isCard) return;
+  (field as HTMLElement).style.setProperty("-webkit-text-security", "disc", "important");
+  if (secret || getComputedStyle(field).getPropertyValue("-webkit-text-security") !== "disc") field.setAttribute("data-flawly-private", "");
+}
+
+/** Runs inside the page, so it can use nothing from this file. */
+function readControl(asked: Element) {
+  // A click lands on the middle of the element, which may be a button inside it.
+  const box = asked.getBoundingClientRect();
+  const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+  const inside = hit && asked.contains(hit) ? hit : null;
+  const element = inside?.closest("button, a, input, [role=button]") ?? asked;
+  const button = element.closest("button, input[type=submit], input[type=image]") as HTMLButtonElement | null;
+  const form = button?.form ?? (element as HTMLInputElement).form ?? element.closest("form");
+  const submitter = form?.querySelector<HTMLElement>("button:not([type=button]):not([type=reset]), input[type=submit], input[type=image]");
+  const label = (el: Element | null | undefined) =>
+    el ? el.getAttribute("aria-label") || (el as HTMLInputElement).value || el.textContent || "" : "";
+  const text = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+  const isField = element.matches("input:not([type=submit]):not([type=button]), textarea, select");
+  // The visible words count too: any element can react to a click, and the accessible name may hide them.
+  const words = isField ? [] : [text(element).slice(0, 200), text(inside).slice(0, 200), element.getAttribute("aria-label"), element.getAttribute("title")];
+  const paymentForm = !!form?.querySelector("[autocomplete*='cc-'], [name*='cardnumber' i], [name='card' i], [name*='iban' i], [name*='cvc' i], [name*='cvv' i]");
+  const isSearch = !!form && !paymentForm && (form.getAttribute("role") === "search" || !!form.closest("[role=search]") || !!form.querySelector("input[type=search]"));
+  // Such a form only opens an address, so its button needs no name to be trusted.
+  const opensPage = !!form && form.method === "get" && form.hasAttribute("action") && !paymentForm;
+  return {
+    words: words.filter((word): word is string => !!word),
+    inForm: !!form,
+    isSubmitButton: !!button && button.type !== "button" && button.type !== "reset" && !!form,
+    inPostForm: !!form && !isSearch,
+    submitLabel: (button && form && button.type === "submit" ? label(button) : label(submitter)).trim() || (opensPage ? "Open" : ""),
+    paymentForm,
+  };
 }
 
 const isDestructivePath = (url: URL) => /\/(delete|destroy|remove-account|unsubscribe)\b/i.test(url.pathname);

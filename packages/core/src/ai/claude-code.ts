@@ -69,6 +69,8 @@ export class ClaudeCodeBrain implements Brain {
   readonly #settings: Settings;
   readonly #budget: Budget;
   readonly #command: string;
+  /** Once set, nothing more is asked, so checks that run side by side stop too. */
+  #limit: string | null = null;
   /** An empty folder, so no project files or instructions reach the test. */
   readonly #cwd = mkdtempSync(join(tmpdir(), `${PRODUCT.command}-claude-`));
 
@@ -80,6 +82,7 @@ export class ClaudeCodeBrain implements Brain {
 
   async #ask<T>(schema: z.ZodType<T>, system: string, text: string, image?: Buffer): Promise<T> {
     this.#budget.check();
+    if (this.#limit) throw new BrainError(this.#limit, { fatal: true });
     const content = [
       { type: "text", text },
       ...(image ? [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: image.toString("base64") } }] : []),
@@ -98,7 +101,6 @@ export class ClaudeCodeBrain implements Brain {
       "--json-schema", JSON.stringify(jsonSchemaOf(schema)),
     ];
     let result: Result | null = null;
-    let limit: string | null = null;
     const { output, errors } = await run(this.#command, args, {
       cwd: this.#cwd,
       input: `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`,
@@ -106,15 +108,15 @@ export class ClaudeCodeBrain implements Brain {
         const event = parseJson(line) as { type?: string; rate_limit_info?: LimitInfo } | null;
         if (event?.type === "result") result = Result.safeParse(event).data ?? null;
         if (event?.type === "rate_limit_event") {
-          limit = planLimit(event.rate_limit_info ?? {});
-          if (limit) stop();
+          this.#limit ??= planLimit(event.rate_limit_info ?? {});
+          if (this.#limit) stop();
         }
       },
     });
     // TypeScript cannot see that the callback above sets these.
     const answer = result as Result | null;
     if (answer) this.#budget.addUsd(answer.total_cost_usd);
-    if (limit) throw new BrainError(limit, { fatal: true });
+    if (this.#limit) throw new BrainError(this.#limit, { fatal: true });
     if (!answer) throw new BrainError(`Claude Code gave no answer: ${(errors || output).trim().slice(-300)}`, { fatal: true });
     if (answer.is_error) throw new BrainError(`Claude Code stopped: ${answer.result ?? answer.subtype}`, { fatal: true });
     const parsed = schema.safeParse(answer.structured_output);
@@ -158,16 +160,36 @@ ${pageContent(page)}`;
   }
 }
 
+/** What each action needs. Claude sometimes fills in the other fields too. */
+const FIELDS: Record<ActionKind, { ref: boolean; value: boolean }> = {
+  goto: { ref: false, value: true },
+  click: { ref: true, value: false },
+  fill: { ref: true, value: true },
+  select: { ref: true, value: true },
+  press: { ref: true, value: true },
+  scroll: { ref: false, value: true },
+  back: { ref: false, value: false },
+  wait: { ref: false, value: false },
+  look: { ref: false, value: false },
+};
+
+/** Claude sometimes writes an empty field as the text "{null}". */
+const filled = (text: string | null) => (text === null || /^\{+\s*null\s*\}+$/i.test(text.trim()) ? null : text);
+
 function toDecision(answer: z.infer<typeof Answer>): Decision | null {
   if (answer.type === "finish") {
     return answer.reached === null ? null : { type: "finish", reached: answer.reached, summary: answer.summary ?? "" };
   }
   if (!answer.action) return null;
+  const { ref: usesRef, value: usesValue } = FIELDS[answer.action];
+  const ref = usesRef ? filled(answer.ref) : null;
+  const value = usesValue ? (filled(answer.value) ?? (answer.action === "scroll" ? "down" : null)) : null;
+  if ((usesRef && !ref) || (usesValue && value === null)) return null;
   return {
     type: "act",
     action: answer.action,
-    ref: answer.ref,
-    value: answer.value,
+    ref,
+    value,
     reasoning: answer.reasoning ?? "",
     expectation: answer.expectation ?? "",
   };

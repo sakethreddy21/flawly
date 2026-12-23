@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { z } from "zod";
 import { PRODUCT } from "../config/product.ts";
 import { FlowsFile, Run, type Flow } from "./records.ts";
 
@@ -18,8 +19,14 @@ export class Store {
   readFlows(origin: string): FlowsFile | null {
     const path = this.flowsPath(origin);
     if (!existsSync(path)) return null;
-    const parsed = FlowsFile.safeParse(JSON.parse(readFileSync(path, "utf8")));
-    if (!parsed.success) throw new Error(`${path} is not a valid flows file: ${parsed.error.message}`);
+    let input: unknown;
+    try {
+      input = JSON.parse(readFileSync(path, "utf8"));
+    } catch (error) {
+      throw new Error(`${path} is not valid JSON: ${(error as Error).message}`);
+    }
+    const parsed = FlowsFile.safeParse(input);
+    if (!parsed.success) throw new Error(`${path} is not a valid flows file:\n${z.prettifyError(parsed.error)}`);
     return parsed.data;
   }
 
@@ -62,7 +69,10 @@ export function mergeFlows(existing: FlowsFile | null, origin: string, found: Fl
   for (const flow of found) {
     if (names.has(slug(flow.name))) continue;
     names.add(slug(flow.name));
-    flows.push(flow);
+    // A renamed flow keeps its id, so a new flow may need another one.
+    let id = flow.id;
+    while (flows.some((other) => other.id === id)) id += "-2";
+    flows.push({ ...flow, id });
   }
   const app = existing?.app ?? {
     id: randomUUID(),

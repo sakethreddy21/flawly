@@ -23,7 +23,6 @@ export function renderReport(run: Run): string {
   const passed = run.results.filter((result) => result.status === "pass").length;
   const seconds = Math.round((Date.parse(run.finishedAt) - Date.parse(run.createdAt)) / 1000);
   const checks = `${passed} of ${run.results.length} checks passed`;
-  const cost = `$${run.actualCostUsd.toFixed(2)}`;
 
   const tally = run.flows.map((flow) => {
     const cells = devices.map((device) => {
@@ -40,7 +39,7 @@ ${run.results.filter((result) => result.flowId === flow.id).map((result) => rend
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(checks)} | ${PRODUCT.name}</title><style>${styles()}</style></head><body>
 <header class="bar"><div><p class="brand">${LOGO}${PRODUCT.name}</p>
-<p class="meta"><b>${esc(run.origin)}</b> <time datetime="${run.createdAt}">${esc(run.createdAt.slice(0, 16).replace("T", " "))} UTC</time> <span>${seconds} seconds</span> <span>${run.claudeAccess === "plan" ? `Used your Claude plan (worth about ${cost} at API prices)` : `AI cost ${cost} (estimated $${run.estimatedCostUsd.toFixed(2)})`}</span></p></div></header>
+<p class="meta"><b>${esc(run.origin)}</b> <time datetime="${run.createdAt}">${esc(run.createdAt.slice(0, 16).replace("T", " "))} UTC</time> <span>${seconds} seconds</span></p></div></header>
 <main><div class="verdict"><div><h1>${esc(headline(run))}</h1><p>${esc(checks)}.</p></div>
 <table class="tally"><thead><tr><th></th>${devices.map((d) => `<th scope="col">${DEVICE[d]}</th>`).join("")}</tr></thead><tbody>${tally.join("")}</tbody></table></div>
 ${run.issues.map((issue) => renderIssue(issue, flowName(issue.flowId), run)).join("")}
@@ -100,7 +99,7 @@ ${step ? `<button type="button" class="shot" data-player="${esc(playerId(session
 function renderStrip(result: Result, sessions: Session[]): string {
   const last = sessions.at(-1);
   return `<div class="strip" id="${esc(anchor(result.flowId, result.device))}"><div><p class="device">${DEVICE[result.device]}</p><p class="badge ${tone(result)}">${ICON[tone(result)]}${label(result)}</p>
-${result.status === "pass" ? "" : `<p class="summary">${esc(result.summary)}</p>`}
+<p class="summary">${esc(result.summary)}</p>
 <p class="tries">${sessions.length > 1 ? sessions.map((session) => `<button type="button" data-player="${esc(playerId(session))}" data-step="1">Attempt ${session.attempt}: ${LABEL[session.status].toLowerCase()}</button>`).join("") : ""}</p></div>
 <div class="film">${(last?.steps ?? []).filter((step) => step.screenshotPath).map((step) => `<button type="button" data-player="${esc(playerId(last!))}" data-step="${step.position}"${isTrouble(step) ? ' class="trouble"' : ""} aria-label="Step ${step.position}: ${describe(step)}">${frame(step, "")}<span class="no">${step.position}</span></button>`).join("")}</div></div>`;
 }
