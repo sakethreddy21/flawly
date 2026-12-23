@@ -139,7 +139,7 @@ export function recordedApi(recording: Recording): Api {
     sample: true,
     mapped: state.mapped,
     flows: state.flows.filter((flow) => !flow.deletedAt).length,
-    picture: state.mapped ? recording.picture : null,
+    picture: recording.picture,
     lastRun: state.runs.length ? summary(state.runs.at(-1)!) : null,
     bugs: state.bugs,
     costLimit: recording.costLimit,
@@ -167,7 +167,14 @@ export function recordedApi(recording: Recording): Api {
   return {
     recorded: true,
     fileUrl: (_runId, path) => path,
-    overview: async () => ({ apps: [app()], sample: { appId: APP_ID, origin: recording.origin, bugs: state.bugs }, job: null }),
+    overview: async () => {
+      const [id, job] = [...live].find(([, candidate]) => candidate.onDone) ?? [];
+      return {
+        apps: [app()],
+        sample: { appId: APP_ID, origin: recording.origin, bugs: state.bugs },
+        job: id && job ? { id, kind: job.events[0]?.type === "map" ? "map" : "run", name: recording.name } : null,
+      };
+    },
     app: async (id) => {
       if (id !== APP_ID || !state.mapped) throw new Error("This app has not been explored yet.");
       return app();
@@ -220,7 +227,11 @@ export function recordedApi(recording: Recording): Api {
       const stop = play(
         job.events.map((event) => ({ ...event, at: Math.max(0, event.at - passed) })),
         {
-          event: on.event,
+          event: (event) => {
+            // The flows are ready to use as soon as they are on screen.
+            if (event.type === "flows") finish(jobId);
+            on.event(event);
+          },
           end: () => {
             stopLive = null;
             finish(jobId);

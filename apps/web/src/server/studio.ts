@@ -91,7 +91,7 @@ export class Studio {
     const apps = files.map((file) => this.#summary(file, runs));
     const sampleId = appId(this.#shop.url);
     if (!apps.some((app) => app.sample)) {
-      apps.push({ id: sampleId, name: SAMPLE_NAME, origin: this.#shop.url, sample: true, mapped: false, flows: 0, picture: null, lastRun: null });
+      apps.push({ id: sampleId, name: SAMPLE_NAME, origin: this.#shop.url, sample: true, mapped: false, flows: 0, picture: "/sample-shop.jpg", lastRun: null });
     }
     apps.sort((a, b) => Number(b.sample) - Number(a.sample) || a.name.localeCompare(b.name));
     const job = this.#activeJob();

@@ -14,7 +14,7 @@ main{max-width:1320px;margin:0 auto;padding:0 40px 96px}
 .bar{background:var(--film);color:var(--film-ink)}
 .bar>div{max-width:1320px;margin:0 auto;padding:0 40px;min-height:64px;display:flex;align-items:center;gap:20px}
 .brand{display:flex;align-items:center;gap:10px;font-size:21px;font-weight:800;letter-spacing:-.02em;text-decoration:none}.brand svg{width:26px;height:26px}
-.bar nav{display:flex;gap:10px;color:var(--film-soft);min-width:0}.bar nav>*{white-space:nowrap}.bar nav>*::before{content:"/";margin-right:10px;color:#565f6a;display:inline-block}.bar nav a:hover{color:var(--film-ink)}
+.bar nav{flex:1;overflow:hidden;display:flex;gap:10px;color:var(--film-soft);min-width:0}.bar nav>*{white-space:nowrap}.bar nav>*::before{content:"/";margin-right:10px;color:#565f6a;display:inline-block}.bar nav a:hover{color:var(--film-ink)}
 .recorded{margin-left:auto;border:1.5px solid #565f6a;border-radius:8px;padding:3px 10px;font-size:14px;font-weight:600;white-space:nowrap}
 
 /* Buttons and fields */
@@ -126,6 +126,6 @@ dialog{height:94vh}dialog[open]{grid-template-columns:minmax(0,1fr);grid-templat
 @media(max-width:600px){
 .bar>div{gap:12px}.bar nav{font-size:14px;gap:6px}.bar nav>*::before{margin-right:6px}.address .row{flex-direction:column}.live-head{align-items:start}.live-head h1{font-size:28px}
 .flow-row{grid-template-columns:auto minmax(0,1fr);padding:18px 16px;gap:12px}.latest{grid-column:2;min-width:0}.latest div{justify-content:start}.latest dt{width:70px}.latest>p{text-align:left}
-.last-verdict{justify-items:start}.history a{grid-template-columns:minmax(0,1fr)}.wall{grid-template-columns:minmax(0,1fr)}.wall .waiting{display:none}.tally th{padding-right:14px}.tally td{padding-right:12px}
+.last-verdict{justify-items:start}.history a{grid-template-columns:minmax(0,1fr)}.bar nav a+*{overflow:hidden;text-overflow:ellipsis}.recorded{font-size:0;padding:2px 9px}.recorded::after{content:"Recorded";font-size:13px}.pointer{width:24px;height:24px}.wall{grid-template-columns:minmax(0,1fr)}.wall .waiting{display:none}.tally th{padding-right:14px}.tally td{padding-right:12px}
 }
 @media(prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}}
