@@ -88,6 +88,11 @@ test("mapping again keeps edited and deleted flows", () => {
   expect(second.app.id).toBe(first.app.id);
 });
 
+test("mapping again recognizes a flow that was renamed", () => {
+  const renamed = mergeFlows(null, "http://a.test", [flow("Purchase", { id: "buy" })]);
+  expect(mergeFlows(renamed, "http://a.test", [flow("Buy"), flow("Search")]).flows.map((f) => [f.id, f.name])).toEqual([["buy", "Purchase"], ["search", "Search"]]);
+});
+
 const diagnosis = { title: "Order <b>fails</b>", explanation: "Because", severity: "critical", evidence: ["500"], fixPrompt: "Fix" } as const;
 const session = (status: Session["status"], extra: Partial<Session> = {}): Session => ({
   id: "s", flowId: "buy", device: "desktop", attempt: 1, status, stoppedBy: status === "blocked" ? "app" : null, summary: status,

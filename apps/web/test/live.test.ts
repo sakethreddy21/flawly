@@ -59,7 +59,11 @@ test("a page that is read twice keeps its place in the map", () => {
 
 test("compares two runs by flow, and does not call a half-fixed flow fixed", () => {
   const result = (flowId: string, device: Result["device"], status: Result["status"]): Result => ({ flowId, device, status, stoppedBy: status === "blocked" ? "app" : null, summary: "" });
-  const before = { results: [result("buy", "desktop", "blocked"), result("search", "desktop", "blocked"), result("search", "mobile", "blocked"), result("read", "desktop", "pass")] };
-  const after = { results: [result("buy", "desktop", "pass"), result("search", "desktop", "pass"), result("search", "mobile", "blocked"), result("read", "desktop", "blocked"), result("new", "desktop", "blocked")] };
+  const flows = ["buy", "search", "read", "new"].map((id) => ({ id, name: id, startUrl: "http://a.test/", steps: ["Try it"], successCondition: "It works" }));
+  const before = { flows, results: [result("buy", "desktop", "blocked"), result("search", "desktop", "blocked"), result("search", "mobile", "blocked"), result("read", "desktop", "pass")] };
+  const after = { flows, results: [result("buy", "desktop", "pass"), result("search", "desktop", "pass"), result("search", "mobile", "blocked"), result("read", "desktop", "blocked"), result("new", "desktop", "blocked")] };
   expect(compare(before, after)).toEqual({ fixed: ["buy"], broke: ["read"] });
+  // With another goal, a different result says nothing about the app.
+  const edited = { ...after, flows: flows.map((flow) => (flow.id === "read" ? { ...flow, successCondition: "Something else" } : flow)) };
+  expect(compare(before, edited)).toEqual({ fixed: ["buy"], broke: [] });
 });

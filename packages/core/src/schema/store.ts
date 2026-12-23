@@ -84,8 +84,11 @@ function writeJson(path: string, data: unknown) {
 export function mergeFlows(existing: FlowsFile | null, origin: string, found: Flow[]): FlowsFile {
   const flows = [...(existing?.flows ?? [])];
   const names = new Set(flows.map((flow) => slug(flow.name)));
+  const ids = new Set(flows.map((flow) => flow.id));
   for (const flow of found) {
-    if (names.has(slug(flow.name))) continue;
+    // A renamed flow keeps its id, so it is recognized by that.
+    if (names.has(slug(flow.name)) || ids.has(flow.id)) continue;
+    ids.add(flow.id);
     names.add(slug(flow.name));
     flows.push(flow);
   }

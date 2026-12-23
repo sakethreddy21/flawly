@@ -236,7 +236,8 @@ export class VisitorPage {
     } catch (error) {
       await this.#settle();
       box = await this.#boxOf(action.ref);
-      return done("failed", shortError(error));
+      // The message can quote the page, so secrets go before it is cut short.
+      return done("failed", shortError(this.#options.secrets.redact(error instanceof Error ? error.message : String(error))));
     }
 
     await this.#settle();

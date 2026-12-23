@@ -65,7 +65,9 @@ export async function crawl(
       if (!view) return;
       const entry = { path, title: view.title, outline: withoutRefs(view.outline).slice(0, MAX_OUTLINE), tried: pages.get(path)?.tried ?? [] };
       if (!pages.has(path)) onPage(path);
-      if (onSeen) onSeen({ path, title: view.title, screenshot: await page.screenshot() });
+      // Some pages can't be photographed, for example while a font never finishes loading. They still count.
+      const screenshot = onSeen && (await page.screenshot().catch(() => null));
+      if (screenshot) onSeen!({ path, title: view.title, screenshot });
       pages.set(path, entry);
       await collectLinks();
       if (!press) return;

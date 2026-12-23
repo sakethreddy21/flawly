@@ -1,7 +1,7 @@
 /** Builds the app if needed, starts it on this computer only, and opens it in the browser. */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -9,20 +9,43 @@ import { chromium } from "playwright";
 
 const web = resolve(import.meta.dirname, "..");
 const root = resolve(web, "../..");
-const { values } = parseArgs({ options: { port: { type: "string", default: "4100" }, "shop-port": { type: "string", default: "4180" }, "no-open": { type: "boolean" }, dev: { type: "boolean" } } });
+const { values } = parseArgs({ options: { port: { type: "string" }, "shop-port": { type: "string" }, "no-open": { type: "boolean" }, dev: { type: "boolean" } } });
 const next = join(dirname(createRequire(join(web, "package.json")).resolve("next/package.json")), "dist/bin/next");
 
-const free = (port: number) =>
+/** On a Mac, a port can be opened on localhost while another app has it on every address, so it is also called. */
+const answers = (port: number, host: string) =>
+  new Promise<boolean>((done) => {
+    const call = connect(port, host).once("connect", () => done(true)).once("error", () => done(false)).once("close", () => done(false));
+    call.once("connect", () => call.destroy());
+  });
+const canOpen = (port: number) =>
   new Promise<boolean>((done) => {
     const probe = createServer().once("error", () => done(false)).once("listening", () => probe.close(() => done(true)));
     probe.listen(port, "localhost");
   });
-for (const [port, option] of [[values.port, "--port"], [values["shop-port"], "--shop-port"]] as const) {
-  if (!(await free(Number(port)))) {
-    console.error(`Port ${port} is already in use. If the demo is already running, open http://localhost:${values.port}. Otherwise choose another port: npm run demo -- ${option} ${Number(port) + 1}`);
-    process.exit(1);
+const free = async (port: number) => !(await answers(port, "127.0.0.1")) && !(await answers(port, "::1")) && (await canOpen(port));
+const isDemo = (port: number) =>
+  fetch(`http://localhost:${port}/api/overview`, { signal: AbortSignal.timeout(2_000) })
+    .then((response) => response.json())
+    .then((body) => !!body?.sample?.appId, () => false);
+/** The port that was asked for, or else the first free one from the usual port on. */
+async function choosePort(option: "port" | "shop-port", usual: number): Promise<string> {
+  const asked = values[option];
+  const candidates = asked ? [Number(asked)] : Array.from({ length: 20 }, (_, more) => usual + more);
+  for (const port of candidates) {
+    if (await free(port)) return String(port);
+    if (option === "port" && (await isDemo(port))) {
+      // Two copies would write to the same data folder.
+      console.log(`The demo is already running: http://localhost:${port}`);
+      openPage(`http://localhost:${port}`);
+      process.exit(0);
+    }
   }
+  console.error(asked ? `Port ${asked} is already in use. Leave out --${option}, and a free port is chosen.` : `No port from ${usual} to ${usual + 19} is free. Choose one: npm run demo -- --${option} <number>`);
+  process.exit(1);
 }
+const port = await choosePort("port", 4100);
+const shopPort = await choosePort("shop-port", 4180);
 
 if (!existsSync(chromium.executablePath())) {
   console.log("Installing the test browser. This happens once.");
@@ -30,15 +53,15 @@ if (!existsSync(chromium.executablePath())) {
   if (result.status) process.exit(1);
 }
 
-const env = { ...process.env, FLAWLY_ROOT: root, FLAWLY_SHOP_PORT: values["shop-port"], NEXT_TELEMETRY_DISABLED: "1" };
+const env = { ...process.env, FLAWLY_ROOT: root, FLAWLY_SHOP_PORT: shopPort, NEXT_TELEMETRY_DISABLED: "1" };
 if (!values.dev && isOutdated()) {
   console.log("Building the app. This takes about a minute, and only happens after a change.");
   const result = spawnSync(process.execPath, [next, "build", web], { cwd: root, env, stdio: ["ignore", "ignore", "inherit"] });
   if (result.status) process.exit(1);
 }
 
-const url = `http://localhost:${values.port}`;
-const server = spawn(process.execPath, [next, values.dev ? "dev" : "start", web, "--port", values.port, "--hostname", "localhost"], { cwd: root, env, stdio: ["ignore", "ignore", "inherit"] });
+const url = `http://localhost:${port}`;
+const server = spawn(process.execPath, [next, values.dev ? "dev" : "start", web, "--port", port, "--hostname", "localhost"], { cwd: root, env, stdio: ["ignore", "ignore", "inherit"] });
 server.on("exit", (code) => process.exit(code ?? 0));
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => server.kill(signal));
 
@@ -47,9 +70,12 @@ for (let tries = 0; tries < 120; tries++) {
   await new Promise((done) => setTimeout(done, 500));
 }
 console.log(`\nThe demo is ready: ${url}\nPress Ctrl+C to stop it.`);
-if (!values["no-open"]) {
-  const [command, ...args] = process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? ["explorer", url] : ["xdg-open", url];
-  spawn(command!, args, { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+openPage(url);
+
+function openPage(address: string): void {
+  if (values["no-open"]) return;
+  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+  spawn(command, [address], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
 }
 
 /** True when there is no build, or a source file is newer than it. */

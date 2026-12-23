@@ -76,7 +76,7 @@ export function Report({ view, onWatch }: { view: Extract<RunView, { state: "don
       <WhoDecides ai={run.ai ?? "claude"} />
       {example && (
         <p className="honest">
-          <b>Real run by Claude.</b> Earlier, Claude found these flows and got through all of them by itself. Then the checkout was broken on purpose, and this run repeated the steps that had worked. Where a step failed, Claude took over, tried the flow again from the start and explained the problem.
+          <b>Real run by Claude.</b> Earlier, Claude found these flows and got through all of them by itself. Then the checkout was broken on purpose, and this run repeated the steps that had worked. Where a step failed, Claude took over, tried the flow again from the start and explained the problem. Only the checkout was broken here: the demo’s second bug, in the phone search, was not part of this run.
         </p>
       )}
 
@@ -101,12 +101,17 @@ export function Report({ view, onWatch }: { view: Extract<RunView, { state: "don
   );
 }
 
-/** Flows that both runs checked on the same device, and whose result is now different. */
-export function compare(before: Pick<Run, "results">, after: Pick<Run, "results">): { fixed: string[]; broke: string[] } {
+/** Flows that both runs checked on the same device with the same goal, and whose result is now different. */
+export function compare(before: Pick<Run, "results" | "flows">, after: Pick<Run, "results" | "flows">): { fixed: string[]; broke: string[] } {
   const broken = (result: Result) => result.status === "blocked" && result.stoppedBy === "app";
   const fixed = new Set<string>();
   const broke = new Set<string>();
+  const sameGoal = (id: string) => {
+    const [then, now] = [before, after].map((run) => run.flows.find((flow) => flow.id === id));
+    return then && now && then.startUrl === now.startUrl && then.successCondition === now.successCondition && (!then.steps || !now.steps || then.steps.join("\n") === now.steps.join("\n"));
+  };
   for (const now of after.results) {
+    if (!sameGoal(now.flowId)) continue;
     const then = before.results.find((result) => result.flowId === now.flowId && result.device === now.device);
     if (!then) continue;
     if (broken(then) && now.status === "pass") fixed.add(now.flowId);
